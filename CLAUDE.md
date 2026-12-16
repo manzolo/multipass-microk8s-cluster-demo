@@ -19,7 +19,7 @@ is in `README.md` and `docs/`.
 # lint, the same check CI runs
 shellcheck -x *.sh new-release script/*.sh script/*/*.sh test-script/*.sh
 
-./new-release [patch|minor|major]   # git-flow release
+./new-release [-d] [-y] [patch|minor|major]   # git-flow release; run from a clean, up-to-date develop
 ```
 
 There is no unit test suite: a change is verified by creating a cluster and

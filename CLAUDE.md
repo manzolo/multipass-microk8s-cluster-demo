@@ -1,102 +1,81 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for coding agents (and contributors) working in this repository.
 
-## Project Overview
+## Project overview
 
-This is a bash-based automation project for creating a local MicroK8s Kubernetes cluster using Multipass VMs. It provides an interactive menu system for cluster management and deploys various application stacks.
+Bash automation that builds a local MicroK8s cluster on Multipass VMs, with an
+interactive whiptail menu and a set of application stacks. User documentation
+is in `README.md` and `docs/`.
 
-## Common Commands
+## Commands
 
 ```bash
-# Interactive menu (primary interface)
-./menu.sh
+./menu.sh                      # interactive menu
+./create_kube_vms.sh           # create the cluster, then verify it
+./verify_cluster.sh            # health checks, exit status 0 only if all pass
+./destroy_kube_vms.sh --yes    # delete the cluster VMs (--all: also LB and Rancher)
 
-# Automated cluster creation
-./create_kube_vms.sh
+# lint, the same check CI runs
+shellcheck -x *.sh new-release script/*.sh script/*/*.sh test-script/*.sh
 
-# Automated cluster destruction
-./destroy_kube_vms.sh
-
-# Run tests
-./script/_test.sh
-
-# Git flow release
-./new-release           # patch release (default)
-./new-release minor     # minor release
-./new-release major     # major release
-./new-release -y patch  # senza conferme
+./new-release [patch|minor|major]   # git-flow release
 ```
 
-## Architecture
+There is no unit test suite: a change is verified by creating a cluster and
+running `./verify_cluster.sh`. Multipass needs hardware virtualization, so
+this cannot run on GitHub-hosted runners.
 
-### Entry Points
-- `menu.sh` - Interactive whiptail-based menu system
-- `create_kube_vms.sh` - Orchestrates full cluster creation
-- `destroy_kube_vms.sh` - Tears down all VMs
+## Layout
 
-### Script Organization
+- `script/bootstrap.sh`: sourced by every entry point. Enables strict mode,
+  moves to the project root, loads the modules below and the configuration.
+- `script/functions/`: the library
+  - `common.sh`: logging (`msg_info`, `msg_warn`, `msg_error`, `msg_fatal`,
+    `msg_debug`), `report`, `retry_command`, Multipass helpers (`vm_exists`,
+    `vm_state`, `get_vm_ip`, `list_worker_nodes`, `list_cluster_vms`,
+    `kubectl_main`), cluster tables
+  - `load_env.sh`: `.env`, `.env.local`, environment precedence, defaults
+  - `vm.sh`: create, clone and remove VMs, MicroK8s install, client VM
+  - `dns.sh`: dnsmasq VM, DNS records, host resolver configuration
+  - `node.sh`: add, join and remove workers, readiness waits
+  - `stack.sh`: list, apply, delete and wait for stacks
+  - `cluster.sh`: create, destroy, start, stop, `verify_cluster`
+  - `nginx.sh`, `rancher.sh`, `motd.sh`: optional components and login banners
+- `script/menu/`: one whiptail menu per area, only UI code
+- `script/remote/install_microk8s.sh`: runs inside a VM
+- `config/*.yaml`: one manifest per stack; `config/nginx_lb.template`
+- `test-script/`: source of the `manzolo/microk8s-cluster-tester` image
 
-**Function modules** (`script/functions/`):
-- `common.sh` - Logging (`msg_info`, `msg_warn`, `msg_error`, `msg_fatal`), retry logic, VM utilities
-- `load_env.sh` - Environment loading from `.env` and `.env.local`
-- `vm.sh` - VM creation, cloning, removal
-- `node.sh` - Node management, MicroK8s status checks
-- `cluster.sh` - Cluster lifecycle (start/stop, scaling, health)
-- `dns.sh` - DNS server setup with dnsmasq
-- `nginx.sh` - NGINX load balancer configuration
-- `rancher.sh` - Rancher container management
+## Conventions
 
-**Menu modules** (`script/menu/`):
-- `main.sh`, `cluster.sh`, `dns.sh`, `load_balancer.sh`, `rancher.sh`, `stack.sh`, `client.sh`
+- Code, comments and messages in English.
+- Configuration variables are upper case and always have a default in
+  `load_env.sh`. Document new ones in `.env` and in the README table.
+- Multipass instances are matched by exact name (`vm_exists`, `vm_state`),
+  never with `grep` on `multipass list`. Never call `multipass purge`: it
+  would also purge instances that do not belong to this project. Use
+  `remove_vm`.
+- Commands that run inside a VM go through `multipass exec <vm> -- bash -s`
+  with a quoted here-document, and receive values as arguments.
+- `multipass exec` reads standard input: inside a `while read` loop it eats
+  the rest of the input. Loop over arrays (`mapfile`) instead.
+- The Multipass snap cannot read the host `/tmp`: send generated files through
+  standard input (`... | multipass exec <vm> -- sudo tee <file>`), and
+  `multipass transfer` only files that live in the repository.
+- Workers are clones of the main node. `add_node` drops the cloned Calico
+  identity before the join and waits for the new one (`wait_for_pod_network`):
+  without it, pods scheduled in the first seconds get an address of the main
+  node block and are unreachable. `verify_cluster` checks for such pods.
+- Web interfaces that are slow to start need a `readinessProbe`, otherwise the
+  stack is reported ready before its port answers (see pgAdmin, RabbitMQ).
+- A stack is `config/<name>.yaml`, namespace `<name>`, switch
+  `DEPLOY_<NAME>`. Only `${DNS_SUFFIX}` is substituted in manifests.
+- Functions return non-zero on failure and print the reason with `msg_error`;
+  only entry points and prerequisite checks exit.
+- ShellCheck must be clean, without `|| true` in CI.
 
-**Remote scripts** (`script/remote/`):
-- Scripts executed inside VMs via `multipass exec`
+## VM names (defaults)
 
-### Kubernetes Manifests (`config/`)
-
-Each YAML file creates a namespace and deploys a service stack. Available stacks:
-- Databases: mariadb, postgres, mongodb, redis
-- Messaging: rabbitmq
-- Monitoring: elk (Elasticsearch/Kibana), grafana
-- Apps: demo-go, demo-php, static-site, ghost, gitea, jenkins, minio, nextcloud, node-red
-
-## Configuration
-
-**`.env`** - Default configuration (committed):
-- `UBUNTU_VERSION` - VM Ubuntu version (18.04, 20.04, 22.04, 24.04)
-- `VM_MAIN_NAME=k8s-main`, `VM_NODE_PREFIX=k8s-node`, `DNS_VM_NAME=k8s-dns-server`
-- `MAIN_CPU`, `MAIN_RAM`, `MAIN_HDD_GB` - VM resources
-- `INSTANCES` - Number of worker nodes
-
-**`.env.local`** - Local overrides (not committed):
-- `DEPLOY_*=true/false` - Enable/disable stack deployment during cluster creation
-
-## VM Naming Convention
-
-- Main node: `k8s-main`
-- Worker nodes: `k8s-node1`, `k8s-node2`, ...
-- DNS server: `k8s-dns-server`
-- Client: `k8s-client`
-- Load balancer: `nginx-lb`
-- Rancher: `rancher`
-
-## Multipass Commands Pattern
-
-Scripts interact with VMs via:
-```bash
-multipass exec VM_NAME -- command    # Run command in VM
-multipass shell VM_NAME              # Interactive shell
-multipass info VM_NAME               # VM details
-multipass list                       # List all VMs
-```
-
-## Logging Convention
-
-Use these functions from `common.sh`:
-```bash
-msg_info "Success message"   # Green
-msg_warn "Warning"           # Yellow/brown
-msg_error "Error"            # Red
-msg_fatal "Fatal error"      # Red, exits with code 1
-```
+`k8s-dns-server`, `k8s-main`, `k8s-node1..N`, `template-node-cluster`
+(stopped clone used to create workers), `nginx-lb`, `rancher`, `k8s-client`.

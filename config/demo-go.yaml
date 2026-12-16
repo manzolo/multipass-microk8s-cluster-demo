@@ -12,7 +12,7 @@ metadata:
   namespace: demo-go
 spec:
   rules:
-  - host: demo-go.loc
+  - host: demo-go.${DNS_SUFFIX}
     http:
       paths:
       - path: /
@@ -22,7 +22,7 @@ spec:
             name: demo-go
             port:
               number: 80
-
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

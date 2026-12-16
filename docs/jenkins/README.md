@@ -1,13 +1,13 @@
 # Jenkins Installation on Kubernetes
 
-This guide provides instructions on how to install Jenkins on your Kubernetes cluster using `kubectl apply -f microk8s_demo_config/jenkins.yaml` and how to retrieve the initial administrator password.
+This guide provides instructions on how to install Jenkins on your Kubernetes cluster and how to retrieve the initial administrator password.
 
 ## Installation
 
 1.  **Apply the Jenkins manifest:**
 
     ```bash
-    kubectl apply -f microk8s_demo_config/jenkins.yaml
+    DNS_SUFFIX=loc envsubst '${DNS_SUFFIX}' < microk8s_demo_config/jenkins.yaml | kubectl apply -f -
     ```
 
     This command will create the necessary Kubernetes resources for Jenkins.

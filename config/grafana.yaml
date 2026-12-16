@@ -34,7 +34,7 @@ spec:
         - name: GF_UNIFIED_CACHING_TYPE
           value: redis
         - name: GF_UNIFIED_CACHING_REDIS_ADDR
-          value: redis.redis.svc.cluster.local:6379 # Sostituisci con l'indirizzo del tuo Redis
+          value: redis.redis.svc.cluster.local:6379
         ports:
         - containerPort: 3000
         volumeMounts:
@@ -74,8 +74,8 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 2Gi # Aumenta la dimensione se necessario
-  storageClassName: microk8s-hostpath # Sostituisci con la tua StorageClass
+      storage: 2Gi
+  storageClassName: microk8s-hostpath
 ---
 apiVersion: v1
 kind: Service
@@ -83,14 +83,14 @@ metadata:
   name: grafana
   namespace: grafana
 spec:
-  type: NodePort # Oppure ClusterIP con Ingress
+  type: NodePort
   selector:
     app: grafana
   ports:
     - name: http
       port: 3000
       targetPort: 3000
-      nodePort: 31110 # Sostituisci con una porta libera
+      nodePort: 31110
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -99,7 +99,7 @@ metadata:
   namespace: grafana
 spec:
   rules:
-  - host: grafana.loc # Sostituisci con il tuo host
+  - host: grafana.${DNS_SUFFIX}
     http:
       paths:
       - path: /

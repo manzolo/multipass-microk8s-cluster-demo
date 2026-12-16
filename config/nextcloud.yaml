@@ -33,16 +33,16 @@ spec:
         image: nextcloud:latest
         env:
         - name: MYSQL_HOST
-          value: mariadb.mariadb.svc.cluster.local # Sostituisci con l'indirizzo del tuo MariaDB
+          value: mariadb.mariadb.svc.cluster.local
         - name: MYSQL_USER
-          value: root # Sostituisci con l'utente del tuo database
+          value: root
         - name: MYSQL_PASSWORD
           valueFrom:
             secretKeyRef:
-              name: mariadb-secret # Sostituisci con il nome del tuo Secret
+              name: mariadb-secret
               key: MYSQL_ROOT_PASSWORD
         - name: MYSQL_DATABASE
-          value: nextcloud # Sostituisci con il nome del tuo database
+          value: nextcloud
         ports:
         - containerPort: 80
         volumeMounts:
@@ -83,7 +83,7 @@ spec:
   resources:
     requests:
       storage: 1Gi
-  storageClassName: microk8s-hostpath # Sostituisci con la tua StorageClass
+  storageClassName: microk8s-hostpath
 ---
 apiVersion: v1
 kind: Service
@@ -91,13 +91,13 @@ metadata:
   name: nextcloud
   namespace: nextcloud
 spec:
-  type: NodePort # Oppure ClusterIP con Ingress
+  type: NodePort
   selector:
     app: nextcloud
   ports:
     - port: 80
       targetPort: 80
-      nodePort: 31050 # Sostituisci con una porta libera
+      nodePort: 31050
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -106,7 +106,7 @@ metadata:
   namespace: nextcloud
 spec:
   rules:
-  - host: nextcloud.loc # Sostituisci con il tuo host
+  - host: nextcloud.${DNS_SUFFIX}
     http:
       paths:
       - path: /

@@ -40,18 +40,18 @@ spec:
         - name: NODE_RED_STORAGE_PATH
           value: /data
         - name: MONGODB_HOST
-          value: mongodb.mongodb.svc.cluster.local # Sostituisci con l'indirizzo del tuo MongoDB
+          value: mongodb.mongodb.svc.cluster.local
         - name: MONGODB_PORT
           value: "27017"
         - name: MONGODB_USER
-          value: root # Sostituisci con l'utente del tuo database
+          value: root
         - name: MONGODB_PASSWORD
           valueFrom:
             secretKeyRef:
-              name: mongodb-secret # Sostituisci con il nome del tuo Secret
+              name: mongodb-secret
               key: MONGO_INITDB_ROOT_PASSWORD
         - name: MONGODB_DATABASE
-          value: node-red # Sostituisci con il nome del tuo database
+          value: node-red
         ports:
         - containerPort: 1880
         volumeMounts:
@@ -91,8 +91,8 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 2Gi # Aumenta la dimensione se necessario
-  storageClassName: microk8s-hostpath # Sostituisci con la tua StorageClass
+      storage: 2Gi
+  storageClassName: microk8s-hostpath
 ---
 apiVersion: v1
 kind: Service
@@ -100,14 +100,14 @@ metadata:
   name: node-red
   namespace: node-red
 spec:
-  type: NodePort # Oppure ClusterIP con Ingress
+  type: NodePort
   selector:
     app: node-red
   ports:
     - name: http
       port: 1880
       targetPort: 1880
-      nodePort: 31111 # Sostituisci con una porta libera
+      nodePort: 31111
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -116,7 +116,7 @@ metadata:
   namespace: node-red
 spec:
   rules:
-  - host: node-red.loc # Sostituisci con il tuo host
+  - host: node-red.${DNS_SUFFIX}
     http:
       paths:
       - path: /

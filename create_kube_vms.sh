@@ -1,68 +1,48 @@
 #!/bin/bash
+#
+# Create the whole cluster: DNS server, main node, worker nodes, enabled stacks.
 
-set -euo pipefail
+# shellcheck source=script/bootstrap.sh
+source "$(dirname "${BASH_SOURCE[0]}")/script/bootstrap.sh"
 
-SCRIPT_DIR="$(dirname "$0")"
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [-h]
 
-# Include functions
-# shellcheck source=script/functions/common.sh
-source "${SCRIPT_DIR}/script/functions/common.sh"
-# shellcheck source=script/functions/node.sh
-source "${SCRIPT_DIR}/script/functions/node.sh"
-# shellcheck source=script/functions/vm.sh
-source "${SCRIPT_DIR}/script/functions/vm.sh"
-# shellcheck source=script/functions/dns.sh
-source "${SCRIPT_DIR}/script/functions/dns.sh"
-# shellcheck source=script/functions/nginx.sh
-source "${SCRIPT_DIR}/script/functions/nginx.sh"
-# shellcheck source=script/functions/rancher.sh
-source "${SCRIPT_DIR}/script/functions/rancher.sh"
-# shellcheck source=script/functions/cluster.sh
-source "${SCRIPT_DIR}/script/functions/cluster.sh"
-# shellcheck source=script/functions/motd.sh
-source "${SCRIPT_DIR}/script/functions/motd.sh"
+Create a MicroK8s cluster on Multipass VMs:
+  1. a DNS server (${DNS_VM_NAME}) for the .${DNS_SUFFIX} domain
+  2. the main node (${VM_MAIN_NAME})
+  3. ${INSTANCES} worker node(s) (${VM_NODE_PREFIX}1, ${VM_NODE_PREFIX}2, ...)
+  4. the stacks enabled with DEPLOY_<NAME>=true
+
+Configuration is read from .env, then .env.local, then the environment:
+  UBUNTU_VERSION=${UBUNTU_VERSION} MICROK8S_VERSION=${MICROK8S_VERSION} INSTANCES=${INSTANCES} $(basename "$0")
+
+The exit status is 0 only if the cluster passes the final verification.
+EOF
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    "") ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
 
 create_env_local
+# Pick up the stacks enabled in a freshly created .env.local.
+load_env_files
 
-# Load default values and environment variables
-# shellcheck source=script/functions/load_env.sh
-source "${SCRIPT_DIR}/script/functions/load_env.sh"
+start_seconds=$SECONDS
+msg_info "Cluster creation started at $(date '+%Y-%m-%d %H:%M:%S')"
 
-# Validate inputs
-validate_inputs
+status=0
+create_cluster || status=$?
 
-# Start Time
-start_time=$(date +"%d/%m/%Y %H:%M:%S")
-echo "Script started at: $start_time"
-
-# Check prerequisites
-msg_warn "Checking prerequisites..."
-check_command_exists "multipass"
-
-# Create and configure Dns Server
-create_dns_server
-
-# Create and configure VMs
-main_vm_setup
-
-# Save VM for cloning
-k8s_vm_save_template
-
-# Create worker node VMs
-add_node $instances
-
-restart_microk8s_nodes
-
-sleep 5
-
-# Complete microk8s setup
-complete_microk8s_setup
-
-# Display cluster info and test services
-cluster_setup_complete
-
-show_cluster_info
-
-# End Time
-end_time=$(date +"%d/%m/%Y %H:%M:%S")
-echo "Script finished at: $end_time"
+msg_info "Cluster creation finished in $(((SECONDS - start_seconds) / 60)) min $(((SECONDS - start_seconds) % 60)) s"
+exit "$status"

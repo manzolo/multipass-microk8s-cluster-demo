@@ -58,7 +58,7 @@ spec:
       resources:
         requests:
           storage: 1Gi
-      # Se vuoi utilizzare Longhorn di nuovo, decommenta questa sezione e commenta la precedente.
+      # To use Longhorn instead, uncomment this section and comment out the previous one.
       # storageClassName: longhorn
       # accessModes: ["ReadWriteOnce"]
       # resources:
@@ -150,7 +150,7 @@ metadata:
   namespace: mariadb
 spec:
   rules:
-  - host: phpmyadmin.loc
+  - host: phpmyadmin.${DNS_SUFFIX}
     http:
       paths:
       - path: /

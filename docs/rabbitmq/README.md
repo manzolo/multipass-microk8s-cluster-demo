@@ -7,7 +7,7 @@ This README provides instructions on how to install RabbitMQ on a Kubernetes clu
 1.  **Apply the RabbitMQ manifest:**
 
     ```bash
-    kubectl apply -f microk8s_demo_config/rabbitmq.yaml
+    DNS_SUFFIX=loc envsubst '${DNS_SUFFIX}' < microk8s_demo_config/rabbitmq.yaml | kubectl apply -f -
     ```
 
     This command will create the necessary Kubernetes resources for RabbitMQ.

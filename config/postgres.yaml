@@ -81,7 +81,7 @@ spec:
       resources:
         requests:
           storage: 2Gi
-      # Se vuoi utilizzare Longhorn di nuovo, decommenta questa sezione e commenta la precedente.
+      # To use Longhorn instead, uncomment this section and comment out the previous one.
       # storageClassName: longhorn
       # accessModes: ["ReadWriteOnce"]
       # resources:
@@ -114,12 +114,21 @@ spec:
         ports:
         - containerPort: 80
           name: http-web-svc
+        # pgAdmin needs a couple of minutes to initialise: without the probe
+        # the pod is reported Ready while the web interface is still down.
+        readinessProbe:
+          httpGet:
+            path: /misc/ping
+            port: http-web-svc
+          initialDelaySeconds: 15
+          periodSeconds: 5
+          failureThreshold: 60
         resources:
           requests:
             cpu: "150m"
             memory: "256Mi"
           limits:
-            cpu: "300m"
+            cpu: "1"
             memory: "512Mi"
 ---
 apiVersion: v1
@@ -144,7 +153,7 @@ metadata:
   namespace: postgres
 spec:
   rules:
-  - host: pgadmin.loc
+  - host: pgadmin.${DNS_SUFFIX}
     http:
       paths:
       - path: /

@@ -1,17 +1,31 @@
 #!/bin/bash
+#
+# Connection tests run inside the cluster by the cluster-tester Job.
+# Exit status: number of failed tests (0 = all passed).
 
-# Test MySQL
-echo "Testing MySQL..."
-mariadb -h mariadb.mariadb.svc.cluster.local -u root -p"$MYSQL_ROOT_PASSWORD" -e "SHOW DATABASES;" && echo "MySQL connection successful!" || echo "MySQL connection failed!"
+failures=0
 
-# Test PostgreSQL
-echo "Testing PostgreSQL..."
-PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres.postgres.svc.cluster.local -U postgres -c "\l" && echo "PostgreSQL connection successful!" || echo "PostgreSQL connection failed!"
+run_test() {
+    local name="$1"
+    shift
+    echo "Testing ${name}..."
+    if "$@"; then
+        echo "${name}: connection successful"
+    else
+        echo "${name}: connection FAILED"
+        failures=$((failures + 1))
+    fi
+}
 
-# Test Redis
-echo "Testing Redis..."
-redis-cli -h redis.redis.svc.cluster.local -a "$REDIS_PASSWORD" PING && echo "Redis connection successful!" || echo "Redis connection failed!"
+# redis-cli exits 0 even when the server answers with an error: check the reply.
+# shellcheck disable=SC2329  # called through run_test
+redis_ping() {
+    [[ "$(redis-cli -h redis.redis.svc.cluster.local -a "$REDIS_PASSWORD" --no-auth-warning PING 2>&1)" == "PONG" ]]
+}
 
-## Test Altri Servizi (es. HTTP)
-#echo "Testing demo-go Service..."
-#curl -I http://demo-go:80 && echo "HTTP demo-go service connection successful!" || echo "HTTP demo-go service connection failed!"
+run_test MariaDB mariadb -h mariadb.mariadb.svc.cluster.local -u root -p"$MYSQL_ROOT_PASSWORD" -e "SHOW DATABASES;"
+run_test PostgreSQL env PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres.postgres.svc.cluster.local -U postgres -c '\l'
+run_test Redis redis_ping
+
+echo "Failed tests: ${failures}"
+exit "$failures"

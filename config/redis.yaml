@@ -1,10 +1,10 @@
-# Namespace per Redis e Redis Commander
+# Namespace for Redis e Redis Commander
 apiVersion: v1
 kind: Namespace
 metadata:
   name: redis
 ---
-# ConfigMap per Redis
+# ConfigMap for Redis
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -16,7 +16,7 @@ data:
     port 6379
     requirepass password
 ---
-# Secret per la password di Redis
+# Secret with the password of Redis
 apiVersion: v1
 kind: Secret
 metadata:
@@ -26,7 +26,7 @@ type: Opaque
 stringData:
   redis-password: password
 ---
-# Deployment per Redis
+# Deployment for Redis
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -74,7 +74,7 @@ spec:
     requests:
       storage: 5Gi
 ---
-# Service per Redis
+# Service for Redis
 apiVersion: v1
 kind: Service
 metadata:
@@ -88,7 +88,7 @@ spec:
   selector:
     app: redis
 ---
-# Deployment per Redis Commander
+# Deployment for Redis Commander
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -121,11 +121,17 @@ spec:
               key: redis-password
         - name: K8S_SIGTERM
           value: "1"
+        readinessProbe:
+          httpGet:
+            path: /healthcheck
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 5
         livenessProbe:
           httpGet:
-            path: /favicon.png
+            path: /healthcheck
             port: 8081
-          initialDelaySeconds: 10
+          initialDelaySeconds: 15
           timeoutSeconds: 5
         resources:
           limits:
@@ -139,7 +145,7 @@ spec:
             drop:
               - ALL
 ---
-# Service per Redis Commander (NodePort per accesso esterno)
+# Service for Redis Commander (NodePort, external access)
 apiVersion: v1
 kind: Service
 metadata:
@@ -150,7 +156,7 @@ spec:
   ports:
   - port: 8081
     targetPort: 8081
-    nodePort: 31090  # Porta esposta sul nodo
+    nodePort: 31090
   selector:
     app: redis-commander
 ---
@@ -163,7 +169,7 @@ metadata:
     nginx.ingress.kubernetes.io/rewrite-target: /$1
 spec:
   rules:
-  - host: redis-commander.loc # Sostituisci con il tuo host
+  - host: redis.${DNS_SUFFIX}
     http:
       paths:
       - path: /

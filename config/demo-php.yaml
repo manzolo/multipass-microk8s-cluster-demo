@@ -12,7 +12,7 @@ metadata:
   namespace: demo-php
 spec:
   rules:
-  - host: demo-php.loc
+  - host: demo-php.${DNS_SUFFIX}
     http:
       paths:
       - path: /
@@ -22,7 +22,7 @@ spec:
             name: demo-php
             port:
               number: 80
-
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

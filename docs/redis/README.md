@@ -7,7 +7,7 @@ This README provides instructions on how to install Redis with Redis Commander o
 1.  **Apply the Redis and Redis Commander manifest:**
 
     ```bash
-    kubectl apply -f microk8s_demo_config/redis-commander.yaml
+    DNS_SUFFIX=loc envsubst '${DNS_SUFFIX}' < microk8s_demo_config/redis.yaml | kubectl apply -f -
     ```
 
     This command will create the necessary Kubernetes resources, including:
@@ -35,7 +35,7 @@ This README provides instructions on how to install Redis with Redis Commander o
 1.  **Access the Redis Commander interface via browser:**
 
     * `http://<your-node-ip>:31090` (if using NodePort)
-    * `http://redis-commander.loc` (if using Ingress, ensure your DNS is configured or add `redis-commander.loc <your-node-ip>` to your `/etc/hosts` file)
+    * `http://redis.loc` (with the NGINX load balancer and the DNS configuration)
 
 2.  **Connect to Redis:**
 

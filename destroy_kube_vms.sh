@@ -1,64 +1,75 @@
 #!/bin/bash
+#
+# Destroy the cluster VMs: workers, main node, worker template, client, DNS server.
+# Only the instances of this project are removed, matched by exact name.
 
-set -euo pipefail
+# shellcheck source=script/bootstrap.sh
+source "$(dirname "${BASH_SOURCE[0]}")/script/bootstrap.sh"
 
-SCRIPT_DIR="$(dirname "$0")"
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [-y] [-a] [-h]
 
-# Include functions
-# shellcheck source=script/functions/common.sh
-source "${SCRIPT_DIR}/script/functions/common.sh"
-# shellcheck source=script/functions/node.sh
-source "${SCRIPT_DIR}/script/functions/node.sh"
-# shellcheck source=script/functions/vm.sh
-source "${SCRIPT_DIR}/script/functions/vm.sh"
-# shellcheck source=script/functions/dns.sh
-source "${SCRIPT_DIR}/script/functions/dns.sh"
-# shellcheck source=script/functions/nginx.sh
-source "${SCRIPT_DIR}/script/functions/nginx.sh"
-# shellcheck source=script/functions/rancher.sh
-source "${SCRIPT_DIR}/script/functions/rancher.sh"
-# shellcheck source=script/functions/cluster.sh
-source "${SCRIPT_DIR}/script/functions/cluster.sh"
+Delete the cluster VMs for good.
 
-# Load default values and environment variables
-# shellcheck source=script/functions/load_env.sh
-source "${SCRIPT_DIR}/script/functions/load_env.sh"
+  -y, --yes   do not ask for confirmation (required when not on a terminal)
+  -a, --all   also delete the load balancer (${LOAD_BALANCE_HOSTNAME}) and Rancher (${RANCHER_HOSTNAME})
+  -h, --help  show this help
+EOF
+}
 
-msg_warn "== Clean vms cluster"
+assume_yes=false
+remove_all=false
 
-node_list=$(multipass list | grep "${VM_NODE_PREFIX}" | awk '{print $1}' || true)
-for node in $node_list; do
-    msg_warn "remove $node"
-    multipass delete --purge "$node" > /dev/null 2>&1 || true
+while (($# > 0)); do
+    case "$1" in
+        -y | --yes) assume_yes=true ;;
+        -a | --all) remove_all=true ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
 done
 
-# Rimuovi le VM esistenti
-remove_vm "${VM_MAIN_NAME}"
-remove_vm "${DNS_VM_NAME}"
-remove_vm "${CLIENT_HOSTNAME}"
-remove_vm "${node_template}"
+check_command_exists multipass
 
-# Esegui il purge per rimuovere eventuali residui
-msg_warn "Purging all deleted VMs..."
-if multipass purge > /dev/null 2>&1; then
-    msg_warn "Purge completed successfully."
+if [[ "$remove_all" == "true" ]]; then
+    mapfile -t targets < <(list_project_vms)
 else
-    msg_error "Failed to purge deleted VMs."
+    mapfile -t targets < <(
+        list_cluster_vms
+        if vm_exists "$CLIENT_HOSTNAME"; then echo "$CLIENT_HOSTNAME"; fi
+    )
+fi
+if vm_exists "$NODE_TEMPLATE"; then
+    targets+=("$NODE_TEMPLATE")
 fi
 
-# Mostra la lista delle VM esistenti
-msg_warn "Current VM list:"
+if ((${#targets[@]} == 0)); then
+    msg_info "Nothing to remove: no VM of this project exists."
+    exit 0
+fi
+
+msg_warn "These VMs will be deleted for good:"
+printf '  %s\n' "${targets[@]}"
+
+if [[ "$assume_yes" != "true" ]]; then
+    [[ -t 0 ]] || msg_fatal "Not on a terminal: pass --yes to confirm."
+    read -r -p "Proceed? [y/N] " answer
+    [[ "$answer" =~ ^[Yy]$ ]] || msg_fatal "Aborted."
+fi
+
+if [[ "$remove_all" == "true" ]]; then
+    destroy_nginx_lb
+    destroy_rancher
+fi
+destroy_cluster
+
+msg_warn "Remaining Multipass instances:"
 multipass list
-
-msg_info "== Vms cluster clear"
-
-# Ottieni il nome del processo padre usando $PPID (variabile built-in bash)
-PARENT_NAME=""
-if [[ -f "/proc/$PPID/comm" ]]; then
-    PARENT_NAME=$(cat "/proc/$PPID/comm" 2>/dev/null || true)
-fi
-
-if [[ "$PARENT_NAME" != "menu.sh" ]]; then
-    press_any_key
-    echo
-fi

@@ -3,7 +3,7 @@ kind: Namespace
 metadata:
   name: elk
 ---
-# StatefulSet per Elasticsearch
+# StatefulSet for Elasticsearch
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -61,14 +61,14 @@ spec:
       resources:
         requests:
           storage: 5Gi
-      # Se vuoi utilizzare Longhorn di nuovo, decommenta questa sezione e commenta la precedente.
+      # To use Longhorn instead, uncomment this section and comment out the previous one.
       # storageClassName: longhorn
       # accessModes: ["ReadWriteOnce"]
       # resources:
       #   requests:
       #     storage: 5Gi
 ---
-# Service Headless per Elasticsearch
+# Service Headless for Elasticsearch
 apiVersion: v1
 kind: Service
 metadata:
@@ -86,7 +86,7 @@ spec:
   - port: 9300
     name: transport
 ---
-# Deployment per Kibana
+# Deployment for Kibana
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -123,7 +123,7 @@ spec:
             cpu: "500m"
             memory: "1Gi"
 ---
-# Service per Kibana (NodePort)
+# Service for Kibana (NodePort)
 apiVersion: v1
 kind: Service
 metadata:
@@ -138,7 +138,7 @@ spec:
     targetPort: http
     nodePort: 31014
 ---
-# Ingress per Kibana
+# Ingress for Kibana
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -146,7 +146,7 @@ metadata:
   namespace: elk
 spec:
   rules:
-  - host: kibana.loc
+  - host: kibana.${DNS_SUFFIX}
     http:
       paths:
       - path: /

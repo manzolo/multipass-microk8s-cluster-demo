@@ -1,199 +1,164 @@
 #!/bin/bash
+#
+# Local DNS: a dnsmasq VM that answers for <name>.<DNS_SUFFIX> and forwards
+# everything else to public resolvers.
 
-# Funzione per aggiungere una macchina al DNS
+DNS_RECORDS_FILE="/etc/dnsmasq.d/local.conf"
+HOST_RESOLVED_CONF="/etc/systemd/resolved.conf.d/multipass-dns.conf"
+
+# Register <name>.<DNS_SUFFIX> on the DNS server.
+# Usage: add_machine_to_dns <name> [ip]
+# Without an IP the name must be a Multipass VM: its address is used and the
+# VM itself is pointed at the DNS server.
 add_machine_to_dns() {
     local machine_name="$1"
-    local machine_ip="${2:-}"  # Secondo parametro opzionale: IP della macchina
-    local DNS_IP
-    local config_filename
-    local config_content
+    local machine_ip="${2:-}"
+    local dns_ip
 
-    DNS_IP=$(get_vm_ip "$DNS_VM_NAME")
+    dns_ip=$(get_vm_ip "$DNS_VM_NAME")
+    if [[ -z "$dns_ip" ]]; then
+        msg_error "DNS server ${DNS_VM_NAME} is not running."
+        return 1
+    fi
 
-    # Se l'IP non è fornito, prova a ottenerlo automaticamente (solo se è una VM Multipass)
     if [[ -z "$machine_ip" ]]; then
-        if multipass list | grep -q "$machine_name"; then
-            machine_ip=$(get_vm_ip "$machine_name")
-            if [[ -z "$machine_ip" ]]; then
-                msg_error "Unable to obtain $machine_name IP"
-                return 1
-            fi
-        else
-            msg_error "No IP provided and $machine_name is not a Multipass VM. Please provide an IP."
+        if ! vm_exists "$machine_name"; then
+            msg_error "No IP provided and ${machine_name} is not a Multipass VM."
             return 1
         fi
+        machine_ip=$(get_vm_ip "$machine_name")
+        if [[ -z "$machine_ip" ]]; then
+            msg_error "Unable to obtain the IP of ${machine_name}"
+            return 1
+        fi
+
+        msg_warn "Pointing ${machine_name} at the DNS server ${DNS_VM_NAME} (${dns_ip})"
+        multipass exec "$machine_name" -- sudo bash -s -- "$dns_ip" "dns-${DNS_SUFFIX//./-}.conf" <<'REMOTE'
+set -euo pipefail
+mkdir -p /etc/systemd/resolved.conf.d
+printf '[Resolve]\nDNS=%s\n' "$1" > "/etc/systemd/resolved.conf.d/$2"
+systemctl restart systemd-resolved
+REMOTE
     fi
 
-    # Configura il resolver DNS sulla macchina (solo se è una VM Multipass)
-    if multipass list | grep -q "$machine_name"; then
-        msg_warn "Configuring DNS resolver on $machine_name to use $DNS_VM_NAME ($DNS_IP)"
-        
-        # Generate a unique filename (e.g., based on the suffix)
-        config_filename="dns-${DNS_SUFFIX//./-}.conf"
-
-        # Create the configuration content in a variable
-        config_content="
-[Resolve]
-DNS=${DNS_IP}"
-
-        multipass exec "$machine_name" -- bash -c '
-                sudo mkdir -p /etc/systemd/resolved.conf.d
-
-                cat <<EOF | sudo tee /etc/systemd/resolved.conf.d/'"$config_filename"' >/dev/null
-'"$config_content"'        
-EOF
-
-                sudo systemctl restart systemd-resolved
-                #systemd-resolve --status
-            '
-
-    else
-        msg_warn "$machine_name is not a Multipass VM. Skipping DNS resolver configuration."
-    fi
-
-    # Aggiungi la voce DNS al file di configurazione di dnsmasq
-    msg_warn "Add $machine_name.$DNS_SUFFIX -> $machine_ip to DNS on $DNS_VM_NAME"
-    multipass exec "$DNS_VM_NAME" -- sudo bash -c "echo 'address=/$machine_name.$DNS_SUFFIX/$machine_ip' >> /etc/dnsmasq.d/local.conf"
-
-    msg_info "$machine_name.$DNS_SUFFIX added successfully to DNS on $DNS_VM_NAME!"
+    msg_warn "DNS: ${machine_name}.${DNS_SUFFIX} -> ${machine_ip}"
+    multipass exec "$DNS_VM_NAME" -- sudo bash -s -- \
+        "${machine_name}.${DNS_SUFFIX}" "$machine_ip" "$DNS_RECORDS_FILE" <<'REMOTE'
+set -euo pipefail
+touch "$3"
+# Drop any previous record for the same name, then add the current one.
+grep -v -F "address=/$1/" "$3" > "$3.new" || true
+echo "address=/$1/$2" >> "$3.new"
+mv "$3.new" "$3"
+REMOTE
 }
 
 remove_machine_from_dns() {
     local machine_name="$1"
 
-    msg_warn "Remove $machine_name.$DNS_SUFFIX from DNS on $DNS_VM_NAME"
-    
-    # Controlla se la VM esiste
-    if ! multipass info "$DNS_VM_NAME" &>/dev/null; then
-        msg_warn "$DNS_VM_NAME not exists. Skip to remove $machine_name.$DNS_SUFFIX"
+    if ! vm_is_running "$DNS_VM_NAME"; then
+        msg_debug "${DNS_VM_NAME} is not running: nothing to remove for ${machine_name}."
         return 0
     fi
 
-    # Rimuovi la voce DNS dal file di configurazione di dnsmasq
-    multipass exec "$DNS_VM_NAME" -- sudo sed -i "/address=\/$machine_name.$DNS_SUFFIX\//d" /etc/dnsmasq.d/local.conf
-
-    msg_warn "$machine_name.$DNS_SUFFIX removed from $DNS_VM_NAME!"
+    msg_warn "DNS: removing ${machine_name}.${DNS_SUFFIX}"
+    multipass exec "$DNS_VM_NAME" -- sudo bash -s -- \
+        "${machine_name}.${DNS_SUFFIX}" "$DNS_RECORDS_FILE" <<'REMOTE'
+set -euo pipefail
+[[ -f "$2" ]] || exit 0
+grep -v -F "address=/$1/" "$2" > "$2.new" || true
+mv "$2.new" "$2"
+REMOTE
 }
 
 restart_dns_service() {
-    # Riavvia dnsmasq per applicare le modifiche
-    msg_info "Restarting dnsmasq on $DNS_VM_NAME"
+    msg_debug "Restarting dnsmasq on ${DNS_VM_NAME}"
     multipass exec "$DNS_VM_NAME" -- sudo systemctl restart dnsmasq
 }
 
-function add_dns_to_host() {
-    local DNS_IP
-    local CONF_DIR="/etc/systemd/resolved.conf.d"
-    local CONF_FILE="$CONF_DIR/multipass-dns.conf"
-
-    DNS_IP=$(get_vm_ip "$DNS_VM_NAME")
-
-    # Crea la directory di configurazione se non esiste
-    sudo mkdir -p "$CONF_DIR"
-
-    # Crea il file di configurazione
-    msg_info "Add DNS server $DNS_IP for .${DNS_SUFFIX} domain..."
-
-    sudo tee "$CONF_FILE" > /dev/null 2>&1 <<EOF
-    [Match]
-    Domains=*.${DNS_SUFFIX}
-
-    [Resolve]
-    DNS=${DNS_IP}
-EOF
-
-    # Riavvia systemd-resolved per applicare le modifiche
-    sudo systemctl restart systemd-resolved
-
-    msg_info "Check with: resolvectl status"
-
-    press_any_key
-    echo
+# Print the systemd-resolved drop-in that routes only *.<DNS_SUFFIX> queries
+# to the given server and leaves every other lookup untouched.
+resolved_dropin() {
+    printf '[Resolve]\nDNS=%s\nDomains=~%s\n' "$1" "$DNS_SUFFIX"
 }
 
-function remove_dns_from_host(){
-    local CONF_DIR="/etc/systemd/resolved.conf.d"
-    local CONF_FILE="$CONF_DIR/multipass-dns.conf"
+# Send only *.<DNS_SUFFIX> queries from the host to the cluster DNS server.
+add_dns_to_host() {
+    local dns_ip
 
-    # Verifica se il file di configurazione esiste
-    if [[ -f "$CONF_FILE" ]]; then
-        msg_info "Removing DNS server configuration..."
-        sudo rm "$CONF_FILE"
-        
-        # Riavvia systemd-resolved per applicare le modifiche
-        sudo systemctl restart systemd-resolved
-        
-        msg_info "DNS configuration deleted. Check with: resolvectl status"
-    else
-        msg_error "$CONF_FILE not found."
+    dns_ip=$(get_vm_ip "$DNS_VM_NAME")
+    if [[ -z "$dns_ip" ]]; then
+        msg_error "DNS server ${DNS_VM_NAME} is not running."
+        return 1
     fi
 
-    press_any_key
-    echo
+    msg_info "Routing .${DNS_SUFFIX} lookups on this host to ${dns_ip} (sudo required)..."
+    sudo mkdir -p "$(dirname "$HOST_RESOLVED_CONF")"
+    resolved_dropin "$dns_ip" | sudo tee "$HOST_RESOLVED_CONF" > /dev/null
+    sudo systemctl restart systemd-resolved
+
+    msg_info "Done. Check with: resolvectl query ${VM_MAIN_NAME}.${DNS_SUFFIX}"
 }
 
-# Function to create DNS VM
-create_dns_vm() {
-    msg_info "Creating DNS VM: $DNS_VM_NAME"
-    multipass launch "$DEFAULT_UBUNTU_VERSION" --name "$DNS_VM_NAME" --cpus 1 -m 1G --disk 5G
+remove_dns_from_host() {
+    if [[ ! -f "$HOST_RESOLVED_CONF" ]]; then
+        msg_warn "${HOST_RESOLVED_CONF} not found: nothing to remove."
+        return 0
+    fi
+
+    msg_info "Removing the .${DNS_SUFFIX} DNS configuration from this host (sudo required)..."
+    sudo rm -f "$HOST_RESOLVED_CONF"
+    sudo systemctl restart systemd-resolved
+    msg_info "DNS configuration removed."
 }
 
-# Function to install and configure dnsmasq
 install_dnsmasq() {
-    local _DNS_IP
-    _DNS_IP=$(get_vm_ip "$DNS_VM_NAME")
+    local dns_ip
 
-    msg_info "Installing dnsmasq on $DNS_VM_NAME"
+    dns_ip=$(get_vm_ip "$DNS_VM_NAME")
+    msg_info "Installing dnsmasq on ${DNS_VM_NAME}"
 
-    multipass exec "$DNS_VM_NAME" -- bash -c "
-        sudo apt -qq update > /dev/null 2>&1
-        sudo apt -yq install dnsmasq > /dev/null 2>&1
+    multipass exec "$DNS_VM_NAME" -- sudo bash -s -- \
+        "$DNS_SUFFIX" "${DNS_VM_NAME}.${DNS_SUFFIX}" "$dns_ip" "$DNS_RECORDS_FILE" <<'REMOTE'
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+suffix="$1"
 
-        # Disabilita systemd-resolved per evitare conflitti
-        sudo systemctl stop systemd-resolved > /dev/null 2>&1
-        sudo systemctl disable systemd-resolved > /dev/null 2>&1
-        sudo mv /etc/resolv.conf /etc/resolv.conf.backup > /dev/null 2>&1
+# Install while the stock resolver still works. The package may fail to start
+# the service at this point, because systemd-resolved still holds port 53.
+apt-get update -qq
+apt-get install -y -qq dnsmasq > /dev/null 2>&1 || true
+command -v dnsmasq > /dev/null
 
-        # Configura dnsmasq
+systemctl disable --now systemd-resolved > /dev/null 2>&1
+rm -f /etc/resolv.conf
+echo "nameserver 127.0.0.1" > /etc/resolv.conf
 
-        cat <<EOF | sudo tee /etc/resolv.conf >/dev/null
-nameserver 127.0.0.1
-EOF
-
-        cat <<EOF | sudo tee /etc/dnsmasq.d/local.conf >/dev/null
-address=/${DNS_VM_NAME}.${DNS_SUFFIX}/${_DNS_IP}
-EOF
-
-        cat <<EOF | sudo tee /etc/dnsmasq.d/dns-public.conf >/dev/null
-# Non usare i nameserver dal file /etc/resolv.conf
+cat > /etc/dnsmasq.d/dns-public.conf <<CONF
+# Managed by multipass-microk8s-cluster-demo.
+# /etc/resolv.conf and /etc/hosts are ignored: answers come only from the
+# address= records in $4 and from the upstream servers below.
 no-resolv
-
-# Ignore /etc/hosts
 no-hosts
-
-# Imposta i nameserver upstream
 server=1.1.1.1
 server=8.8.8.8
 
-# Abilita la risoluzione per il dominio locale .'${DNS_SUFFIX}'
-domain='${DNS_SUFFIX}'
-expand-hosts
-local=/'${DNS_SUFFIX}'/
+# Never forward the local domain upstream.
+domain=${suffix}
+local=/${suffix}/
+CONF
 
-#Specifica un file addizionale per host locali personalizzati
-addn-hosts=/etc/dnsmasq.d/local.conf
-EOF
-        #sudo sed -i -E \"/'${DNS_VM_NAME}'/d\" /etc/hosts
-        sudo systemctl restart dnsmasq
-        sudo dnsmasq --test
-    "
+echo "address=/$2/$3" > "$4"
+
+dnsmasq --test
+systemctl enable dnsmasq > /dev/null 2>&1
+systemctl restart dnsmasq
+REMOTE
 }
 
-function create_dns_server() {
-    # Main script execution
-    create_dns_vm
-    install_dnsmasq
+create_dns_server() {
+    create_vm "$DNS_VM_NAME" "1Gb" "5Gb" "1" || return 1
+    install_dnsmasq || return 1
     generate_dns_server_motd
-
-    msg_info "DNS VM $DNS_VM_NAME is ready!"
+    msg_info "DNS VM ${DNS_VM_NAME} is ready."
 }

@@ -8,7 +8,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: postgres-secret
-  namespace: gitea #attenzione che questo secret è nel namespace nextcloud
+  namespace: gitea
 type: Opaque
 data:
   POSTGRES_PASSWORD: cGFzc3dvcmQ=
@@ -35,16 +35,16 @@ spec:
         - name: DB_TYPE
           value: postgres
         - name: DB_HOST
-          value: postgres.postgres.svc.cluster.local # Sostituisci con l'indirizzo del tuo PostgreSQL
+          value: postgres.postgres.svc.cluster.local
         - name: DB_USER
-          value: postgres # Sostituisci con l'utente del tuo database
+          value: postgres
         - name: DB_PASSWD
           valueFrom:
             secretKeyRef:
-              name: postgres-secret # Sostituisci con il nome del tuo Secret
+              name: postgres-secret
               key: POSTGRES_PASSWORD
         - name: DB_NAME
-          value: gitea # Sostituisci con il nome del tuo database
+          value: gitea
         ports:
         - containerPort: 3000
         - containerPort: 22
@@ -86,7 +86,7 @@ spec:
   resources:
     requests:
       storage: 1Gi
-  storageClassName: microk8s-hostpath # Sostituisci con la tua StorageClass
+  storageClassName: microk8s-hostpath
 ---
 apiVersion: v1
 kind: Service
@@ -94,18 +94,18 @@ metadata:
   name: gitea
   namespace: gitea
 spec:
-  type: NodePort # Oppure ClusterIP con Ingress
+  type: NodePort
   selector:
     app: gitea
   ports:
-    - name: http # Aggiungi il nome della porta
+    - name: http
       port: 3000
       targetPort: 3000
-      nodePort: 31053 # Sostituisci con una porta libera
-    - name: ssh # Aggiungi il nome della porta
+      nodePort: 31053
+    - name: ssh
       port: 22
       targetPort: 22
-      nodePort: 31054 # Sostituisci con una porta libera
+      nodePort: 31054
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -114,7 +114,7 @@ metadata:
   namespace: gitea
 spec:
   rules:
-  - host: gitea.loc # Sostituisci con il tuo host
+  - host: gitea.${DNS_SUFFIX}
     http:
       paths:
       - path: /

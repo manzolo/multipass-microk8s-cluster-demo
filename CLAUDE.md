@@ -17,9 +17,9 @@ is in `README.md` and `docs/`.
 ./destroy_kube_vms.sh --yes    # delete the cluster VMs (--all: also LB and Rancher)
 
 # lint, the same check CI runs
-shellcheck -x *.sh new-release script/*.sh script/*/*.sh test-script/*.sh
+shellcheck -x *.sh new-release script/*.sh script/*/*.sh test-script/*.sh docs/video/*.sh
 
-./new-release [patch|minor|major]   # git-flow release
+./new-release [-d] [-y] [patch|minor|major]   # git-flow release; run from a clean, up-to-date develop
 ```
 
 There is no unit test suite: a change is verified by creating a cluster and

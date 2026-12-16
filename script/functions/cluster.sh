@@ -45,11 +45,21 @@ create_cluster() {
     deploy_enabled_stacks || stacks_ok=false
     scale_demo_stacks || stacks_ok=false
 
+    # The checks below include the metrics API: on a slow host it is still starting here
+    wait_for_metrics_api || msg_warn "The metrics API is not available yet: 'kubectl top' may fail for a while."
+
     show_cluster_info
     verify_cluster || stacks_ok=false
 
     msg_warn "Open a shell on the main node with: multipass shell ${VM_MAIN_NAME}"
     [[ "$stacks_ok" == "true" ]]
+}
+
+# Wait until metrics-server serves the metrics API (the APIService reports Available).
+wait_for_metrics_api() {
+    msg_info "Waiting for the metrics API..."
+    kubectl_main wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io \
+        --timeout="${ROLLOUT_TIMEOUT}s" > /dev/null
 }
 
 destroy_cluster() {

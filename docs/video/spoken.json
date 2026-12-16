@@ -1,0 +1,12 @@
+{
+  "it": {
+    "metrics-server": "mètrics server",
+    "Nginx": "engine ics",
+    "Rancher": "Rèncer",
+    "worker": "uòrker"
+  },
+  "en": {
+    "metrics-server": "metrics server",
+    "Nginx": "engine X"
+  }
+}

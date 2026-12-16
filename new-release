@@ -59,8 +59,46 @@ command -v git > /dev/null 2>&1 || msg_fatal "git is not installed"
 command -v git-flow > /dev/null 2>&1 || msg_fatal "git-flow is not installed"
 git rev-parse --is-inside-work-tree > /dev/null 2>&1 || msg_fatal "Not inside a git repository"
 
-last_tag=$(git describe --tags --abbrev=0 2> /dev/null) || true
-[[ -n "$last_tag" ]] || msg_fatal "No tag found in the repository."
+git config --get gitflow.branch.master > /dev/null ||
+    msg_fatal "git-flow is not initialised here: run 'git flow init -d' first."
+
+MAIN_BRANCH=$(git config --get gitflow.branch.master || echo main)
+DEVELOP_BRANCH=$(git config --get gitflow.branch.develop || echo develop)
+REMOTE=origin
+
+# Preflight: a release must start from a clean, up-to-date develop.
+[[ -z "$(git status --porcelain --untracked-files=no)" ]] ||
+    msg_fatal "The working tree has uncommitted changes."
+[[ "$(git symbolic-ref --short HEAD 2> /dev/null)" == "$DEVELOP_BRANCH" ]] ||
+    msg_fatal "Run this script from the '${DEVELOP_BRANCH}' branch."
+
+git fetch --quiet --tags "$REMOTE" || msg_fatal "Cannot fetch from '${REMOTE}'."
+
+for branch in "$MAIN_BRANCH" "$DEVELOP_BRANCH"; do
+    git rev-parse --verify --quiet "refs/remotes/${REMOTE}/${branch}" > /dev/null || continue
+    if ! git rev-parse --verify --quiet "refs/heads/${branch}" > /dev/null; then
+        # Fresh clone: only the checked-out branch exists locally.
+        msg_warn "Creating local branch '${branch}' from ${REMOTE}/${branch}."
+        [[ "$DRY_RUN" == true ]] || git branch --quiet --track "$branch" "${REMOTE}/${branch}"
+        continue
+    fi
+    if ! git merge-base --is-ancestor "refs/remotes/${REMOTE}/${branch}" "refs/heads/${branch}"; then
+        if git merge-base --is-ancestor "refs/heads/${branch}" "refs/remotes/${REMOTE}/${branch}"; then
+            if [[ "$branch" == "$DEVELOP_BRANCH" ]]; then
+                msg_fatal "'${branch}' is behind ${REMOTE}/${branch}: run 'git pull' first."
+            fi
+            # main is not checked out: it can be fast-forwarded in place.
+            msg_warn "Fast-forwarding '${branch}' to ${REMOTE}/${branch}."
+            [[ "$DRY_RUN" == true ]] || git branch --force "$branch" "${REMOTE}/${branch}"
+        else
+            msg_fatal "'${branch}' and ${REMOTE}/${branch} have diverged: reconcile them first."
+        fi
+    fi
+done
+
+# Highest semantic version tag, not just the nearest one reachable from HEAD.
+last_tag=$(git tag --list | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1) || true
+[[ -n "$last_tag" ]] || msg_fatal "No semantic version tag found in the repository."
 
 if ! [[ "$last_tag" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
     msg_fatal "Tag '${last_tag}' is not a semantic version (major.minor.patch)."
@@ -82,6 +120,10 @@ case "$RELEASE_TYPE" in
         ;;
 esac
 new_version="${major}.${minor}.${patch}"
+[[ "$last_tag" == v* ]] && new_version="v${new_version}"
+
+git rev-parse --verify --quiet "refs/tags/${new_version}" > /dev/null &&
+    msg_fatal "Tag '${new_version}' already exists."
 
 msg_info "Current version: ${last_tag}"
 msg_info "New version:     ${new_version} (${RELEASE_TYPE})"
@@ -103,8 +145,14 @@ run_command() {
 }
 
 run_command git flow release start "$new_version"
-run_command git flow release finish "$new_version"
-run_command git push origin main develop --tags
+# git-flow appends the version to the tag message ("Release 1.5.0");
+# GIT_MERGE_AUTOEDIT=no keeps the merges from opening an editor.
+run_command env GIT_MERGE_AUTOEDIT=no git flow release finish -m "Release" "$new_version"
+run_command git push "$REMOTE" "$MAIN_BRANCH" "$DEVELOP_BRANCH" "refs/tags/${new_version}"
 
 echo
-msg_info "Version ${new_version} released."
+if [[ "$DRY_RUN" == true ]]; then
+    msg_info "Dry run complete: nothing was changed."
+else
+    msg_info "Version ${new_version} released."
+fi

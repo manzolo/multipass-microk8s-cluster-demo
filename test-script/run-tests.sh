@@ -12,6 +12,6 @@ PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres.postgres.svc.cluster.local -U p
 echo "Testing Redis..."
 redis-cli -h redis.redis.svc.cluster.local -a "$REDIS_PASSWORD" PING && echo "Redis connection successful!" || echo "Redis connection failed!"
 
-## Test Altri Servizi (es. HTTP)
+## Other services (e.g. HTTP)
 #echo "Testing demo-go Service..."
 #curl -I http://demo-go:80 && echo "HTTP demo-go service connection successful!" || echo "HTTP demo-go service connection failed!"

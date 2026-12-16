@@ -12,7 +12,7 @@ metadata:
   namespace: demo-go
 spec:
   rules:
-  - host: demo-go.loc
+  - host: demo-go.${DNS_SUFFIX}
     http:
       paths:
       - path: /

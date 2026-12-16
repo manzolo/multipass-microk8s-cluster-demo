@@ -1,58 +1,88 @@
 #!/bin/bash
+#
+# Configuration loading.
+#
+# Precedence, lowest to highest:
+#   1. built-in defaults (bottom of this file)
+#   2. .env            project defaults, committed
+#   3. .env.local      local overrides, not committed
+#   4. variables already exported in the calling shell
+#
+# Example: UBUNTU_VERSION=26.04 MICROK8S_VERSION=1.37 ./create_kube_vms.sh
 
-# Default values (fallback if not in .env and .env.local)
-DEFAULT_UBUNTU_VERSION="${UBUNTU_VERSION:-24.04}"
-DEFAULT_MICROK8S_VERSION="${MICROK8S_VERSION:-1.32}"
-DEFAULT_INSTANCES="${INSTANCES:-2}"
-DEFAULT_MAIN_CPU="${MAIN_CPU:-2}"
-DEFAULT_MAIN_RAM="${MAIN_RAM:-2Gb}"
-DEFAULT_MAIN_HDD_GB="${MAIN_HDD_GB:-10Gb}"
-DEFAULT_NODE_TEMPLATE="${NODE_TEMPLATE:-template-node-cluster}"
-DEFAULT_FORCE_STOP_VM="${FORCE_STOP_VM:-false}"
+# Create .env.local with a small demo selection the first time the project runs.
+create_env_local() {
+    local env_file="${PROJECT_ROOT}/.env.local"
 
-DEFAULT_DEPLOY_DEMO_GO="${DEPLOY_DEMO_GO:-false}"
-DEFAULT_DEPLOY_DEMO_PHP="${DEPLOY_DEMO_PHP:-false}"
-DEFAULT_DEPLOY_STATIC_SITE="${DEPLOY_STATIC_SITE:-false}"
-DEFAULT_DEPLOY_MARIADB="${DEPLOY_MARIADB:-false}"
-DEFAULT_DEPLOY_MONGODB="${DEPLOY_MONGODB:-false}"
-DEFAULT_DEPLOY_POSTGRES="${DEPLOY_POSTGRES:-false}"
-DEFAULT_DEPLOY_ELK="${DEPLOY_ELK:-false}"
-DEFAULT_DEPLOY_REDIS="${DEPLOY_REDIS:-false}"
-DEFAULT_DEPLOY_RABBITMQ="${DEPLOY_RABBITMQ:-false}"
-DEFAULT_DEPLOY_JENKINS="${DEPLOY_JENKINS:-false}"
+    [[ -f "$env_file" ]] && return 0
 
-# Load .env file if it exists
-if [[ -f .env ]]; then
+    cat > "$env_file" <<'ENV'
+DEPLOY_DEMO_GO=true
+DEPLOY_DEMO_PHP=true
+DEPLOY_STATIC_SITE=true
+DEPLOY_MARIADB=true
+ENV
+    msg_info "Created .env.local with the default demo stacks."
+}
+
+# Read .env and .env.local without overriding what the caller exported.
+load_env_files() {
+    local preset=() name entry
+
+    for name in $(compgen -e); do
+        case "$name" in
+            UBUNTU_VERSION | MICROK8S_VERSION | INSTANCES | MAIN_CPU | MAIN_RAM | MAIN_HDD_GB | \
+                VM_MAIN_NAME | VM_NODE_PREFIX | DNS_VM_NAME | DNS_SUFFIX | LOAD_BALANCE_HOSTNAME | \
+                RANCHER_HOSTNAME | CLIENT_HOSTNAME | RANCHER_VERSION | RANCHER_UBUNTU_VERSION | \
+                NODE_TEMPLATE | FORCE_STOP_VM | READY_TIMEOUT | ROLLOUT_TIMEOUT | DEMO_REPLICAS | DEPLOY_*)
+                preset+=("${name}=${!name}")
+                ;;
+        esac
+    done
+
+    set -a
     # shellcheck source=/dev/null
-    source .env
-fi
-
-# Load .env.local file if it exists
-if [[ -f .env.local ]]; then
+    [[ -f "${PROJECT_ROOT}/.env" ]] && source "${PROJECT_ROOT}/.env"
     # shellcheck source=/dev/null
-    source .env.local
-fi
+    [[ -f "${PROJECT_ROOT}/.env.local" ]] && source "${PROJECT_ROOT}/.env.local"
+    set +a
 
-# Set variables from .env/.env.local or defaults
-instances="${INSTANCES:-$DEFAULT_INSTANCES}"
-mainCpu="${MAIN_CPU:-$DEFAULT_MAIN_CPU}"
-mainRam="${MAIN_RAM:-$DEFAULT_MAIN_RAM}"
-mainHddGb="${MAIN_HDD_GB:-$DEFAULT_MAIN_HDD_GB}"
+    for entry in "${preset[@]}"; do
+        export "${entry?}"
+    done
+}
 
-# Set the other deploy variables directly from .env/.env.local or defaults
-deploy_demo_go="${DEPLOY_DEMO_GO:-$DEFAULT_DEPLOY_DEMO_GO}"
-deploy_demo_php="${DEPLOY_DEMO_PHP:-$DEFAULT_DEPLOY_DEMO_PHP}"
-deploy_static_site="${DEPLOY_STATIC_SITE:-$DEFAULT_DEPLOY_STATIC_SITE}"
-deploy_mariadb="${DEPLOY_MARIADB:-$DEFAULT_DEPLOY_MARIADB}"
-deploy_mongodb="${DEPLOY_MONGODB:-$DEFAULT_DEPLOY_MONGODB}"
-deploy_postgres="${DEPLOY_POSTGRES:-$DEFAULT_DEPLOY_POSTGRES}"
-deploy_elk="${DEPLOY_ELK:-$DEFAULT_DEPLOY_ELK}"
-deploy_redis="${DEPLOY_REDIS:-$DEFAULT_DEPLOY_REDIS}"
-deploy_rabbitmq="${DEPLOY_RABBITMQ:-$DEFAULT_DEPLOY_RABBITMQ}"
-deploy_jenkins="${DEPLOY_JENKINS:-$DEFAULT_DEPLOY_JENKINS}"
-node_template="${NODE_TEMPLATE:-$DEFAULT_NODE_TEMPLATE}"
-do_force_stop="${FORCE_STOP_VM:-$DEFAULT_FORCE_STOP_VM}"
-microk8s_version="${MICROK8S_VERSION:-$DEFAULT_MICROK8S_VERSION}"
+load_env_files
 
-INSTALL_DIR="$(dirname "$0")"
-CONFIG_DIR="${INSTALL_DIR}/config"
+# Built-in defaults.
+: "${UBUNTU_VERSION:=24.04}"
+: "${MICROK8S_VERSION:=1.35}"
+: "${INSTANCES:=2}"
+: "${MAIN_CPU:=2}"
+: "${MAIN_RAM:=2Gb}"
+: "${MAIN_HDD_GB:=10Gb}"
+: "${VM_MAIN_NAME:=k8s-main}"
+: "${VM_NODE_PREFIX:=k8s-node}"
+: "${DNS_VM_NAME:=k8s-dns-server}"
+: "${DNS_SUFFIX:=loc}"
+: "${LOAD_BALANCE_HOSTNAME:=nginx-lb}"
+: "${RANCHER_HOSTNAME:=rancher}"
+: "${CLIENT_HOSTNAME:=k8s-client}"
+: "${RANCHER_VERSION:=v2.10.2}"
+: "${RANCHER_UBUNTU_VERSION:=22.04}"
+: "${NODE_TEMPLATE:=template-node-cluster}"
+: "${FORCE_STOP_VM:=false}"
+# Seconds to wait for MicroK8s to become ready on a node.
+: "${READY_TIMEOUT:=600}"
+# Seconds to wait for the workloads of a stack to become available.
+: "${ROLLOUT_TIMEOUT:=300}"
+# Replicas the demo applications are scaled to once the cluster is up.
+: "${DEMO_REPLICAS:=6}"
+
+validate_config() {
+    [[ "$INSTANCES" =~ ^[0-9]+$ ]] || msg_fatal "INSTANCES must be a number, got: ${INSTANCES}"
+    [[ "$MAIN_CPU" =~ ^[1-9][0-9]*$ ]] || msg_fatal "MAIN_CPU must be a positive number, got: ${MAIN_CPU}"
+    [[ "$READY_TIMEOUT" =~ ^[0-9]+$ ]] || msg_fatal "READY_TIMEOUT must be a number of seconds, got: ${READY_TIMEOUT}"
+    [[ "$ROLLOUT_TIMEOUT" =~ ^[0-9]+$ ]] || msg_fatal "ROLLOUT_TIMEOUT must be a number of seconds, got: ${ROLLOUT_TIMEOUT}"
+    [[ "$DNS_SUFFIX" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || msg_fatal "DNS_SUFFIX is not a valid domain: ${DNS_SUFFIX}"
+}

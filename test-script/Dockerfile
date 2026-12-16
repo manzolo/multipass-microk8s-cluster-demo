@@ -1,6 +1,6 @@
 FROM alpine:latest
 
-# Installa gli strumenti necessari
+# Tools used by the tests
 RUN apk add --no-cache \
     mariadb-client \
     postgresql-client \
@@ -8,8 +8,8 @@ RUN apk add --no-cache \
     curl \
     bash
 
-# Copia gli script di test
+# Test script
 COPY run-tests.sh /run-tests.sh
 
-# Imposta il comando di avvio
+# Default command
 CMD ["bash", "/run-tests.sh"]

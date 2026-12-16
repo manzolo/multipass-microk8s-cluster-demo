@@ -6,48 +6,54 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
-  # Job veloce: verifica sintassi e linting
   lint:
-    name: Bash Syntax & Shellcheck
+    name: Bash syntax, ShellCheck, manifests
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Check bash syntax for all scripts
+      - name: Bash syntax
         run: |
-          echo "Checking bash syntax..."
-          errors=0
-          for script in $(find . -name "*.sh" -type f); do
-            if ! bash -n "$script" 2>&1; then
-              echo "❌ Syntax error in: $script"
-              errors=$((errors + 1))
-            else
-              echo "✓ $script"
-            fi
+          for script in *.sh new-release script/*.sh script/*/*.sh test-script/*.sh; do
+            bash -n "$script"
           done
-          if [ $errors -gt 0 ]; then
-            echo "Found $errors scripts with syntax errors"
-            exit 1
-          fi
-          echo "All scripts passed syntax check!"
 
-      - name: Install shellcheck
-        run: sudo apt-get install -y shellcheck
+      - name: ShellCheck
+        run: shellcheck -x *.sh new-release script/*.sh script/*/*.sh test-script/*.sh
 
-      - name: Run shellcheck on main scripts
+      - name: Manifests are valid YAML
         run: |
-          echo "Running shellcheck..."
-          shellcheck -e SC1091,SC2034,SC2154 \
-            menu.sh \
-            create_kube_vms.sh \
-            destroy_kube_vms.sh \
-            script/functions/*.sh \
-            script/menu/*.sh \
-            || true  # Non fallire per ora, solo warning
+          python3 - <<'PY'
+          import glob, sys, yaml
+          failed = False
+          for path in sorted(glob.glob("config/*.yaml")):
+              try:
+                  documents = [d for d in yaml.safe_load_all(open(path)) if d]
+              except yaml.YAMLError as error:
+                  print(f"FAIL {path}: {error}")
+                  failed = True
+                  continue
+              print(f"ok   {path}: {len(documents)} documents")
+          sys.exit(1 if failed else 0)
+          PY
 
-  # NOTE: Integration test with Multipass is not possible on GitHub Actions
-  # because hosted runners don't support hardware virtualization.
-  # Run integration tests locally with: ./create_kube_vms.sh
+      - name: Every stack has its namespace and a documented switch
+        run: |
+          status=0
+          for manifest in config/*.yaml; do
+            stack=$(basename "$manifest" .yaml)
+            switch="DEPLOY_$(echo "$stack" | tr '[:lower:]-' '[:upper:]_')"
+            grep -q "^  name: ${stack}\$" "$manifest" || { echo "FAIL ${stack}: namespace ${stack} not found"; status=1; }
+            grep -q "^#\?${switch}=" .env || { echo "FAIL ${stack}: ${switch} not documented in .env"; status=1; }
+          done
+          exit "$status"
+
+  # An integration test is not possible here: Multipass needs hardware
+  # virtualization, which GitHub-hosted runners do not provide.
+  # Run it locally: ./create_kube_vms.sh && ./verify_cluster.sh

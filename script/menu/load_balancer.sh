@@ -1,44 +1,43 @@
 #!/bin/bash
+#
+# Load balancer management menu.
 
-# Function to handle load balancer management
 load_balancer_management() {
     local choice
     local options=(
-        "Create Nginx Load Balancer" "Create Nginx load balancer"
-        "Start Nginx Load Balancer" "Start Nginx load balancer"
-        "Stop Nginx Load Balancer" "Stop Nginx load balancer"
-        "Destroy Nginx Load Balancer" "Destroy Nginx load balancer"
-        "Shell on ${LOAD_BALANCE_HOSTNAME}" "Shell on ${LOAD_BALANCE_HOSTNAME}"
+        "Create Nginx Load Balancer" "Create the load balancer VM"
+        "Refresh Nginx Configuration" "Regenerate the upstreams after adding or removing nodes"
+        "Start Nginx Load Balancer" "Start the load balancer VM"
+        "Stop Nginx Load Balancer" "Stop the load balancer VM"
+        "Destroy Nginx Load Balancer" "Delete the load balancer VM"
+        "Shell on ${LOAD_BALANCE_HOSTNAME}" "Open a shell on the load balancer"
         "Back" "Return to main menu"
     )
+
     while true; do
-        choice=$(display_menu "Load Balancer Management" options[@])
+        choice=$(display_menu "Load Balancer Management" "${options[@]}")
         case "$choice" in
             "Create Nginx Load Balancer")
-                create_nginx_lb && msg_info "Nginx LB creation done." || msg_error "Error during Nginx LB creation."; press_any_key; echo
+                menu_action "Load balancer created." "Error creating the load balancer." create_nginx_lb
                 ;;
-            "Destroy Nginx Load Balancer")
-                destroy_nginx_lb && msg_info "Nginx LB destruction done." || msg_error "Error during Nginx LB destruction."; press_any_key; echo
+            "Refresh Nginx Configuration")
+                menu_action "Load balancer configuration refreshed." "Error refreshing the configuration." refresh_nginx_lb
                 ;;
             "Start Nginx Load Balancer")
-                multipass start "${LOAD_BALANCE_HOSTNAME}" && msg_info "Nginx LB startup done." || msg_error "Error starting Nginx LB."; press_any_key; echo
+                menu_action "Load balancer started." "Error starting the load balancer." multipass start "$LOAD_BALANCE_HOSTNAME"
                 ;;
             "Stop Nginx Load Balancer")
-                multipass stop "${LOAD_BALANCE_HOSTNAME}" && msg_info "Nginx LB shutdown done." || msg_error "Error stopping Nginx LB."
-                press_any_key
-                echo
+                menu_action "Load balancer stopped." "Error stopping the load balancer." multipass stop "$LOAD_BALANCE_HOSTNAME"
+                ;;
+            "Destroy Nginx Load Balancer")
+                if confirm "Delete the load balancer VM ${LOAD_BALANCE_HOSTNAME}?"; then
+                    menu_action "Load balancer removed." "Error removing the load balancer." destroy_nginx_lb
+                fi
                 ;;
             "Shell on ${LOAD_BALANCE_HOSTNAME}")
-                multipass shell "${LOAD_BALANCE_HOSTNAME}" && msg_info "Shell Nginx LB OK." || msg_error "Error shell Nginx LB."
-                press_any_key
-                echo
+                multipass shell "$LOAD_BALANCE_HOSTNAME"
                 ;;
-            "Back")
-                break
-                ;;
-            *)
-                break
-                ;;
+            *) break ;;
         esac
     done
 }

@@ -75,7 +75,7 @@ metadata:
   namespace: static-site
 spec:
   rules:
-  - host: static.loc
+  - host: static.${DNS_SUFFIX}
     http:
       paths:
       - path: /

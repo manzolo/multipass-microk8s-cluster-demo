@@ -1,46 +1,39 @@
 #!/bin/bash
+#
+# Rancher management menu.
 
-# Function to handle Rancher management
 rancher_management() {
     local choice
     local options=(
-        "Create Rancher" "Create Rancher"
-        "Start Rancher" "Start Rancher"
-        "Stop Rancher" "Stop Rancher"
-        "Destroy Rancher" "Destroy Rancher"
-        "Shell on ${RANCHER_HOSTNAME}" "Shell on ${RANCHER_HOSTNAME}"
+        "Create Rancher" "Create the Rancher VM"
+        "Start Rancher" "Start the Rancher VM"
+        "Stop Rancher" "Stop the Rancher VM"
+        "Destroy Rancher" "Delete the Rancher VM"
+        "Shell on ${RANCHER_HOSTNAME}" "Open a shell on the Rancher VM"
         "Back" "Return to main menu"
     )
+
     while true; do
-        choice=$(display_menu "Rancher Management" options[@])
+        choice=$(display_menu "Rancher Management" "${options[@]}")
         case "$choice" in
             "Create Rancher")
-                create_rancher && msg_info "Rancher creation done." || msg_error "Error during Rancher creation."; press_any_key; echo
+                menu_action "Rancher created." "Error creating Rancher." create_rancher
                 ;;
             "Start Rancher")
-                multipass start "${RANCHER_HOSTNAME}" && msg_info "Rancher startup done." || msg_error "Error starting Rancher."
-                press_any_key
-                echo
+                menu_action "Rancher started." "Error starting Rancher." multipass start "$RANCHER_HOSTNAME"
                 ;;
             "Stop Rancher")
-                multipass stop "${RANCHER_HOSTNAME}" && msg_info "Rancher shutdown done." || msg_error "Error stopping Rancher."
-                press_any_key
-                echo
-                ;;
-            "Shell on ${RANCHER_HOSTNAME}")
-                multipass shell "${RANCHER_HOSTNAME}" && msg_info "Rancher shell OK." || msg_error "Error shell Rancher."
-                press_any_key
-                echo
+                menu_action "Rancher stopped." "Error stopping Rancher." multipass stop "$RANCHER_HOSTNAME"
                 ;;
             "Destroy Rancher")
-                destroy_rancher && msg_info "Rancher destruction done." || msg_error "Error during Rancher destruction."; press_any_key; echo
+                if confirm "Delete the Rancher VM ${RANCHER_HOSTNAME}?"; then
+                    menu_action "Rancher removed." "Error removing Rancher." destroy_rancher
+                fi
                 ;;
-            "Back")
-                break
+            "Shell on ${RANCHER_HOSTNAME}")
+                multipass shell "$RANCHER_HOSTNAME"
                 ;;
-            *)
-                break
-                ;;
+            *) break ;;
         esac
     done
 }

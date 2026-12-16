@@ -1,139 +1,213 @@
 #!/bin/bash
+#
+# Cluster lifecycle (create, start, stop, destroy) and health verification.
 
-set -e
+create_cluster() {
+    local stacks_ok=true
 
-function start_cluster() {
-    local instance_names
-    local num_instances
-    local counter
+    check_prerequisites
+    validate_config
 
-    msg_warn "Check prerequisites..."
-    # Check prerequisites
-    check_command_exists "multipass"
-
-    instance_names="${DNS_VM_NAME} ${VM_MAIN_NAME}"
-    num_instances=$(get_num_instances)
-    for ((counter=1; counter<=num_instances; counter++)); do
-        instance_names="${instance_names} ${VM_NODE_PREFIX}${counter}"
-    done
-
-    # shellcheck disable=SC2086
-    multipass start $instance_names
-
-    msg_info "All VMs started."
-}
-
-function stop_cluster() {
-    local instance_names
-    local num_instances
-    local counter
-    local instance
-
-    msg_warn "Check prerequisites..."
-    # Check prerequisites
-    check_command_exists "multipass"
-
-    instance_names="${DNS_VM_NAME} ${VM_MAIN_NAME}"
-    num_instances=$(get_num_instances)
-    for ((counter=1; counter<=num_instances; counter++)); do
-        instance_names="${instance_names} ${VM_NODE_PREFIX}${counter}"
-    done
-
-    if [[ "${do_force_stop:-false}" == "true" ]]; then
-        for instance in $instance_names; do
-            do_force_stop_vm "$instance"
-        done
-    else
-        # shellcheck disable=SC2086
-        multipass stop $instance_names
+    if vm_exists "$DNS_VM_NAME" || vm_exists "$VM_MAIN_NAME"; then
+        msg_fatal "A cluster already exists. Destroy it first: ./destroy_kube_vms.sh"
     fi
 
-    msg_info "All VMs stopped."
-}
+    msg_info "=== Creating the DNS server ==="
+    create_dns_server
 
-# Function to test services
-test_services() {
-    local IP
-    local NODEPORT_GO
-    local NODEPORT_PHP
-    local temp_file
+    msg_info "=== Creating the main node ==="
+    main_vm_setup
+    k8s_vm_save_template
 
-    IP=$(get_vm_ip "$VM_MAIN_NAME")
+    msg_info "=== Adding ${INSTANCES} worker node(s) ==="
+    add_node "$INSTANCES"
+    restart_microk8s_nodes
 
-    if [[ "$deploy_demo_go" == "true" ]]; then
-        NODEPORT_GO=$(multipass exec "${VM_MAIN_NAME}" -- kubectl get -o jsonpath="{.spec.ports[0].nodePort}" services demo-go -n demo-go)
-        msg_warn "Testing Golang service:"
-        msg_info "curl -s http://$IP:$NODEPORT_GO"
+    msg_info "=== Enabling metrics-server (kubectl top) ==="
+    multipass exec "$VM_MAIN_NAME" -- sudo microk8s enable metrics-server > /dev/null ||
+        msg_warn "metrics-server could not be enabled: 'kubectl top' will not work."
 
-        # Clean temp files
-        temp_file="${INSTALL_DIR}/script/_test.sh"
-        trap "rm -f $temp_file" EXIT
-        echo "curl -s http://$IP:$NODEPORT_GO" > "$temp_file"
-        chmod +x "$temp_file"
-        "$temp_file"
-    fi
-
-    if [[ "$deploy_demo_php" == "true" ]]; then
-        NODEPORT_PHP=$(multipass exec "${VM_MAIN_NAME}" -- kubectl get -o jsonpath="{.spec.ports[0].nodePort}" services demo-php -n demo-php)
-        msg_warn "Testing PHP service:"
-        msg_info "http://$IP:$NODEPORT_PHP"
-    fi
-}
-
-# Function to scale and rollout deployments
-scale_and_rollout_deployments() {
-    msg_warn "Scaling and rolling out deployments..."
-    # Applica la configurazione per demo-go se DEPLOY_DEMO_GO è true
-    if [[ "$deploy_demo_go" == "true" ]]; then
-        multipass exec "${VM_MAIN_NAME}" -- kubectl scale deployment demo-go --replicas=6 -n demo-go
-        multipass exec "${VM_MAIN_NAME}" -- kubectl rollout status deployment/demo-go -n demo-go
-    fi
-    # Applica la configurazione per demo-PHP se DEPLOY_DEMO_PHP è true
-    if [[ "$deploy_demo_php" == "true" ]]; then
-        multipass exec "${VM_MAIN_NAME}" -- kubectl scale deployment demo-php --replicas=6 -n demo-php
-        multipass exec "${VM_MAIN_NAME}" -- kubectl rollout status deployment/demo-php -n demo-php
-    fi
-}
-
-# Function to get all resources
-get_all_resources() {
-    msg_warn "Getting all resources..."
-
-    if [[ "$deploy_demo_go" == "true" ]]; then
-        multipass exec "${VM_MAIN_NAME}" -- kubectl get all -o wide -n demo-go
-    fi
-
-    if [[ "$deploy_demo_php" == "true" ]]; then
-        multipass exec "${VM_MAIN_NAME}" -- kubectl get all -o wide -n demo-php
-    fi
-}
-
-# Function to enter VM
-enter_main_vm() {
-    msg_warn "Enter on ${VM_MAIN_NAME}:"
-    msg_info "multipass shell ${VM_MAIN_NAME}"
-}
-
-# Function to clean temp files
-clean_temp_files() {
-    msg_warn "Cleaning temporary files..."
-    multipass exec "${VM_MAIN_NAME}" -- rm -rf microk8s_demo_config/*.template
-}
-
-function validate_inputs(){
-    if ! [[ "$instances" =~ ^[0-9]+$ ]]; then
-        msg_error "Invalid number of instances: $instances"
-        exit 1
-    fi
-}
-
-function cluster_setup_complete() {
-    # Main script execution
     generate_main_vm_motd
-    scale_and_rollout_deployments
-    get_all_resources
-    enter_main_vm
-    clean_temp_files
-    test_services
+    deploy_enabled_stacks || stacks_ok=false
+    scale_demo_stacks || stacks_ok=false
+
+    show_cluster_info
+    verify_cluster || stacks_ok=false
+
+    msg_warn "Open a shell on the main node with: multipass shell ${VM_MAIN_NAME}"
+    [[ "$stacks_ok" == "true" ]]
 }
 
+destroy_cluster() {
+    local vm targets=()
+
+    msg_warn "=== Removing the cluster VMs ==="
+    mapfile -t targets < <(list_worker_nodes)
+    targets+=("$VM_MAIN_NAME" "$NODE_TEMPLATE" "$CLIENT_HOSTNAME" "$DNS_VM_NAME")
+    for vm in "${targets[@]}"; do
+        remove_vm "$vm" || true
+    done
+    msg_info "Cluster removed."
+}
+
+start_cluster() {
+    local vms=()
+
+    mapfile -t vms < <(list_cluster_vms)
+    if ((${#vms[@]} == 0)); then
+        msg_error "No cluster VM found. Create the cluster first."
+        return 1
+    fi
+
+    multipass start "${vms[@]}" || return 1
+    wait_for_microk8s_ready "$VM_MAIN_NAME" || return 1
+    msg_info "All cluster VMs started."
+}
+
+stop_cluster() {
+    local vms=() vm
+
+    mapfile -t vms < <(list_cluster_vms)
+    if ((${#vms[@]} == 0)); then
+        msg_error "No cluster VM found."
+        return 1
+    fi
+
+    for vm in "${vms[@]}"; do
+        vm_is_running "$vm" || continue
+        stop_vm "$vm" || return 1
+    done
+    msg_info "All cluster VMs stopped."
+}
+
+###############################################################################
+# Verification
+###############################################################################
+
+_check_pass() { printf '  %s %s\n' "${GREEN}PASS${NC}" "$*"; }
+_check_fail() { printf '  %s %s\n' "${RED}FAIL${NC}" "$*"; }
+
+# True when a TCP port answers.
+tcp_port_open() {
+    # shellcheck disable=SC2016  # expanded by the inner shell
+    timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2> /dev/null
+}
+
+# Print the pods whose address is outside the Calico block of their node.
+# Such pods run, but the other nodes cannot reach them.
+list_misplaced_pods() {
+    # shellcheck disable=SC2016  # expanded on the node, not here
+    multipass exec "$VM_MAIN_NAME" -- bash -c '
+        {
+            kubectl get blockaffinities.crd.projectcalico.org --no-headers \
+                -o "custom-columns=KIND:.kind,NODE:.spec.node,CIDR:.spec.cidr"
+            kubectl get pods --all-namespaces --no-headers --field-selector=status.phase=Running \
+                -o "custom-columns=KIND:.kind,NODE:.spec.nodeName,IP:.status.podIP,HOSTNET:.spec.hostNetwork,NAME:.metadata.name"
+        } | awk "
+            function ip2int(ip,  o) { split(ip, o, \".\"); return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4] }
+            \$1 == \"BlockAffinity\" {
+                split(\$3, c, \"/\"); size = 2 ^ (32 - c[2])
+                count[\$2]++; base[\$2, count[\$2]] = int(ip2int(c[1]) / size) * size; span[\$2, count[\$2]] = size
+            }
+            \$1 == \"Pod\" && \$4 != \"true\" && \$3 ~ /^[0-9.]+\$/ {
+                found = 0; address = ip2int(\$3)
+                for (i = 1; i <= count[\$2]; i++)
+                    if (address >= base[\$2, i] && address < base[\$2, i] + span[\$2, i]) found = 1
+                if (!found) print \$5 \" (\" \$3 \" on \" \$2 \")\"
+            }"
+    ' 2> /dev/null
+}
+
+# Check VMs, nodes, pod network, DNS records and every enabled stack.
+# Returns 0 only if every check passed.
+verify_cluster() {
+    local failures=0
+    local vm ip resolved expected ready stack port ports main_ip misplaced unavailable
+
+    echo
+    msg_info "=== Verifying the cluster ==="
+
+    echo "Virtual machines:"
+    for vm in $(list_cluster_vms); do
+        if vm_is_running "$vm"; then
+            _check_pass "${vm} is running"
+        else
+            _check_fail "${vm} is $(vm_state "$vm")"
+            failures=$((failures + 1))
+        fi
+    done
+
+    if ! vm_is_running "$VM_MAIN_NAME"; then
+        _check_fail "${VM_MAIN_NAME} is not running: nothing else can be checked"
+        return 1
+    fi
+    main_ip=$(get_vm_ip "$VM_MAIN_NAME")
+
+    echo "Kubernetes nodes:"
+    expected=$(($(count_worker_nodes) + 1))
+    ready=$(kubectl_main get nodes --no-headers 2> /dev/null | awk '$2 == "Ready"' | wc -l || true)
+    if [[ "$ready" -eq "$expected" ]]; then
+        _check_pass "${ready}/${expected} nodes Ready"
+    else
+        _check_fail "${ready}/${expected} nodes Ready"
+        failures=$((failures + 1))
+    fi
+
+    echo "Pod network:"
+    misplaced=$(list_misplaced_pods || true)
+    if [[ -z "$misplaced" ]]; then
+        _check_pass "every pod address belongs to the block of its node"
+    else
+        _check_fail "pods with an address of another node: ${misplaced//$'\n'/, }"
+        failures=$((failures + 1))
+    fi
+    unavailable=$(kubectl_main get apiservices --no-headers 2> /dev/null | awk '$3 != "True" { print $1 }' || true)
+    if [[ -z "$unavailable" ]]; then
+        _check_pass "all Kubernetes API services available"
+    else
+        _check_fail "API services not available: ${unavailable//$'\n'/, }"
+        failures=$((failures + 1))
+    fi
+
+    echo "DNS records (.${DNS_SUFFIX}):"
+    for vm in $(list_cluster_vms); do
+        ip=$(get_vm_ip "$vm")
+        resolved=$(multipass exec "$VM_MAIN_NAME" -- getent hosts "${vm}.${DNS_SUFFIX}" 2> /dev/null | awk '{ print $1; exit }' || true)
+        if [[ -n "$ip" && "$resolved" == "$ip" ]]; then
+            _check_pass "${vm}.${DNS_SUFFIX} -> ${ip}"
+        else
+            _check_fail "${vm}.${DNS_SUFFIX} -> ${resolved:-no answer} (expected ${ip:-unknown})"
+            failures=$((failures + 1))
+        fi
+    done
+
+    echo "Application stacks:"
+    for stack in $(list_enabled_stacks); do
+        if wait_stack_ready "$stack" 30 > /dev/null 2>&1; then
+            _check_pass "${stack}: workloads available"
+        else
+            _check_fail "${stack}: workloads not available"
+            failures=$((failures + 1))
+            continue
+        fi
+
+        ports=$(kubectl_main get services -n "$stack" \
+            -o 'jsonpath={range .items[*].spec.ports[*]}{.nodePort}{"\n"}{end}' 2> /dev/null || true)
+        for port in $ports; do
+            if tcp_port_open "$main_ip" "$port"; then
+                _check_pass "${stack}: ${main_ip}:${port} answers"
+            else
+                _check_fail "${stack}: ${main_ip}:${port} does not answer"
+                failures=$((failures + 1))
+            fi
+        done
+    done
+    [[ -n "$(list_enabled_stacks)" ]] || echo "  (no stack enabled)"
+
+    echo
+    if ((failures > 0)); then
+        msg_error "Verification failed: ${failures} check(s) did not pass."
+        return 1
+    fi
+    msg_info "Verification passed: the cluster is healthy."
+}

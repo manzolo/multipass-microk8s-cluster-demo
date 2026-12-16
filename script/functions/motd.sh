@@ -1,10 +1,13 @@
 #!/bin/bash
 
-# Function to generate MOTD
+# Login banners (MOTD) with the most useful commands for each VM.
+
 generate_main_vm_motd() {
+    local VM_IP
     VM_IP=$(get_vm_ip "$VM_MAIN_NAME")
-    # Primo blocco: comandi per la gestione del cluster
-    local MOTD_K8S_COMMANDS=$(cat <<EOF
+    # First block: cluster management commands
+    local MOTD_K8S_COMMANDS
+    MOTD_K8S_COMMANDS=$(cat <<EOF
 $(tput setaf 6)$(tput bold)================================================
 $(tput setaf 6)$(tput bold)  Kubernetes Cluster Management Commands
 $(tput setaf 6)$(tput bold)================================================
@@ -53,8 +56,9 @@ $(tput setaf 9)kubectl get node$(tput sgr0)
 EOF
     )
 
-    # Secondo blocco: informazioni e comandi per il dashboard di Microk8s
-    local MOTD_DASHBOARD=$(cat <<EOF
+    # Second block: MicroK8s dashboard
+    local MOTD_DASHBOARD
+    MOTD_DASHBOARD=$(cat <<EOF
 $(tput setaf 6)$(tput bold)================================================
 $(tput setaf 6)$(tput bold)  Microk8s Dashboard
 $(tput setaf 6)$(tput bold)================================================
@@ -80,7 +84,6 @@ EOF
 
     msg_warn "Adding MOTD to ${VM_MAIN_NAME} in /etc/update-motd.d/"
 
-    # Creazione del primo script: 10-k8s-commands
     multipass exec "${VM_MAIN_NAME}" -- sudo tee /etc/update-motd.d/992-k8s-commands > /dev/null <<EOF
 #!/bin/bash
 echo ""
@@ -88,19 +91,18 @@ echo "${MOTD_K8S_COMMANDS}"
 
 EOF
 
-    # Creazione del secondo script: 20-microk8s-dashboard
     multipass exec "${VM_MAIN_NAME}" -- sudo tee /etc/update-motd.d/991-microk8s-dashboard > /dev/null <<EOF
 #!/bin/bash
 echo "${MOTD_DASHBOARD}"
 EOF
 
-    # Imposta i permessi eseguibili per entrambi gli script
     multipass exec "${VM_MAIN_NAME}" -- sudo chmod +x /etc/update-motd.d/992-k8s-commands /etc/update-motd.d/991-microk8s-dashboard
 }
 
 # Function to generate MOTD
 generate_dns_server_motd() {
-    local MOTD_COMMANDS=$(cat <<EOF
+    local MOTD_COMMANDS
+    MOTD_COMMANDS=$(cat <<EOF
 $(tput setaf 6)$(tput bold)================================================
 $(tput setaf 6)$(tput bold)  DNS Management Commands
 $(tput setaf 6)$(tput bold)================================================
@@ -135,9 +137,11 @@ EOF
 
 # Function to add MOTD for Rancher
 add_motd_rancher() {
-    local VM_NAME=$1
-    local VM_IP=$(get_vm_ip "$VM_NAME")
-    local MOTD_COMMANDS=$(cat <<EOF
+    local VM_NAME="$1"
+    local VM_IP
+    VM_IP=$(get_vm_ip "$VM_NAME")
+    local MOTD_COMMANDS
+    MOTD_COMMANDS=$(cat <<EOF
 $(tput setaf 6)$(tput bold)================================================
 $(tput setaf 6)$(tput bold)  Rancher Management Commands
 $(tput setaf 6)$(tput bold)================================================
@@ -174,7 +178,8 @@ EOF
 
 # Function to generate MOTD
 generate_nginx_motd() {
-  local MOTD_COMMANDS=$(cat <<EOF
+  local MOTD_COMMANDS
+  MOTD_COMMANDS=$(cat <<EOF
 $(tput setaf 6)$(tput bold)================================================
 $(tput setaf 6)$(tput bold)  Load Balancer Management Commands
 $(tput setaf 6)$(tput bold)================================================

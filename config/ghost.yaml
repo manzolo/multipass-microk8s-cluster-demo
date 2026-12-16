@@ -28,7 +28,7 @@ spec:
         - name: database__connection__filename
           value: /var/lib/ghost/content/data/ghost.db
         - name: redis__host
-          value: redis.redis.svc.cluster.local # Sostituisci con l'indirizzo del tuo Redis
+          value: redis.redis.svc.cluster.local
         - name: redis__port
           value: "6379"
         ports:
@@ -71,7 +71,7 @@ spec:
   resources:
     requests:
       storage: 1Gi
-  storageClassName: microk8s-hostpath # Sostituisci con la tua StorageClass
+  storageClassName: microk8s-hostpath
 ---
 apiVersion: v1
 kind: Service
@@ -79,14 +79,14 @@ metadata:
   name: ghost
   namespace: ghost
 spec:
-  type: NodePort # Oppure ClusterIP con Ingress
+  type: NodePort
   selector:
     app: ghost
   ports:
     - name: http
       port: 2368
       targetPort: 2368
-      nodePort: 31055 # Sostituisci con una porta libera
+      nodePort: 31055
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -95,7 +95,7 @@ metadata:
   namespace: ghost
 spec:
   rules:
-  - host: ghost.loc # Sostituisci con il tuo host
+  - host: ghost.${DNS_SUFFIX}
     http:
       paths:
       - path: /

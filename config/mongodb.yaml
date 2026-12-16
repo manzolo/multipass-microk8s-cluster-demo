@@ -79,7 +79,7 @@ spec:
       resources:
         requests:
           storage: 2Gi
-      # Se vuoi utilizzare Longhorn di nuovo, decommenta questa sezione e commenta la precedente.
+      # To use Longhorn instead, uncomment this section and comment out the previous one.
       # storageClassName: longhorn
       # accessModes: ["ReadWriteOnce"]
       # resources:
@@ -150,7 +150,7 @@ metadata:
   namespace: mongodb
 spec:
   rules:
-  - host: mongodb.loc
+  - host: mongodb.${DNS_SUFFIX}
     http:
       paths:
       - path: /

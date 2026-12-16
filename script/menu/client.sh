@@ -1,42 +1,39 @@
 #!/bin/bash
+#
+# Client VM management menu.
 
-# Function to handle client management
 client_management() {
     local choice
     local options=(
-        "Install" "Install client VM"
-        "Start" "Start client VM"
-        "RDP" "Enter via RDP on client VM"
-        "Stop" "Stop client VM"
-        "Remove" "Uninstall client VM"
+        "Install" "Create the client VM (XFCE desktop, Firefox, RDP)"
+        "Start" "Start the client VM"
+        "RDP" "Open an RDP session with Remmina"
+        "Stop" "Stop the client VM"
+        "Remove" "Delete the client VM"
         "Back" "Return to the main menu"
     )
 
     while true; do
-        choice=$(display_menu "Client Management" options[@])
+        choice=$(display_menu "Client Management" "${options[@]}")
         case "$choice" in
             "Install")
-                client_vm_setup
+                menu_action "Client VM installed." "Error installing the client VM." client_vm_setup
                 ;;
             "Start")
-                client_vm_start
+                menu_action "Client VM started." "Error starting the client VM." client_vm_start
                 ;;
             "RDP")
-                client_vm_rdp
+                menu_action "RDP session opened." "Error opening the RDP session." client_vm_rdp
                 ;;
             "Stop")
-                client_vm_stop
+                menu_action "Client VM stopped." "Error stopping the client VM." client_vm_stop
                 ;;
             "Remove")
-                client_vm_remove
+                if confirm "Delete the client VM ${CLIENT_HOSTNAME}?"; then
+                    menu_action "Client VM removed." "Error removing the client VM." client_vm_remove
+                fi
                 ;;
-                
-            "Back")
-                break
-                ;;
-            *)
-                break
-                ;;
+            *) break ;;
         esac
     done
 }

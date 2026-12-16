@@ -1,279 +1,220 @@
 #!/bin/bash
+#
+# Logging, prerequisites and small Multipass helpers shared by every module.
 
-set -euo pipefail
+NC=$'\033[0m'
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[0;33m'
+BLUE=$'\033[0;34m'
+CYAN=$'\033[0;36m'
 
-# Load .env file if it exists
-if [[ -f .env ]]; then
-  set -a
-  # shellcheck source=/dev/null
-  source .env
-  set +a
-fi
-# Load .env.local file if it exists
-if [[ -f .env.local ]]; then
-  set -a
-  # shellcheck source=/dev/null
-  source .env.local
-  set +a
-fi
+# Set DEBUG=1 for verbose logging.
+DEBUG="${DEBUG:-0}"
 
-NC=$'\033[0m' # No Color
+msg_info() { printf '%s\n' "${GREEN}${*}${NC}" >&2; }
+msg_warn() { printf '%s\n' "${YELLOW}${*}${NC}" >&2; }
+msg_error() { printf '%s\n' "${RED}${*}${NC}" >&2; }
 
-function msg_info() {
-  local GREEN=$'\033[0;32m'
-  printf "%s\n" "${GREEN}${*}${NC}" >&2
+msg_fatal() {
+    msg_error "$*"
+    exit 1
 }
 
-function msg_warn() {
-  local BROWN=$'\033[0;33m'
-  printf "%s\n" "${BROWN}${*}${NC}" >&2
+msg_debug() {
+    [[ "$DEBUG" == "1" ]] || return 0
+    printf '%s\n' "${CYAN}[DEBUG] ${*}${NC}" >&2
 }
 
-function msg_error() {
-  local RED=$'\033[0;31m'
-  printf "%s\n" "${RED}${*}${NC}" >&2
-}
-
-function msg_fatal() {
-  msg_error "${*}"
-  exit 1
-}
-
-function press_any_key() {
+# Wait for a key, but only when someone is at the terminal.
+press_any_key() {
+    [[ -t 0 ]] || return 0
     read -n 1 -s -r -p "Press any key to continue..."
+    echo
+}
+
+# Run a command and report the outcome with one of two messages.
+# Usage: report "ok message" "error message" command [args...]
+report() {
+    local ok_message="$1"
+    local error_message="$2"
+    shift 2
+
+    if "$@"; then
+        msg_info "$ok_message"
+    else
+        msg_error "$error_message"
+        return 1
+    fi
 }
 
 check_command_exists() {
     local cmd="$1"
-    if ! command -v "$cmd" &> /dev/null; then
-        msg_error "$cmd could not be found!"
-        exit 1
-    fi
+    command -v "$cmd" > /dev/null 2>&1 || msg_fatal "Required command not found: ${cmd}"
 }
 
-run_command_on_node() {
-    local node_name="$1"
-    local cmd="$2"
-    multipass exec -v "$node_name" -- $cmd
+check_prerequisites() {
+    msg_warn "Checking prerequisites..."
+    check_command_exists multipass
+    check_command_exists envsubst
+    multipass version > /dev/null 2>&1 || msg_fatal "Multipass is installed but its daemon is not answering."
 }
 
-function create_env_local() {
-  local env_file=".env.local"
+# Run a command with retries.
+# Usage: retry_command <attempts> <delay_seconds> command [args...]
+retry_command() {
+    local attempts="$1"
+    local delay="$2"
+    local attempt
+    shift 2
 
-  if [[ ! -f "$env_file" ]]; then
-    cat <<EOF > "$env_file"
-DEPLOY_DEMO_GO=true
-DEPLOY_DEMO_PHP=true
-DEPLOY_STATIC_SITE=true
-DEPLOY_MARIADB=true
-EOF
-    echo "Created $env_file with default values."
-  fi
-}
-
-
-# Funzione per eseguire un comando con un numero massimo di tentativi
-# Uso: retry_command comando arg1 arg2 ...
-function retry_command {
-    local max_attempts=3
-    local attempt=1
-    local wait_time=5
-
-    while [[ $attempt -le $max_attempts ]]; do
-        if "$@"; then
-            return 0
-        else
-            echo "Error on deploy. Attempt $attempt of $max_attempts."
-            sleep "$wait_time"
-        fi
-
-        attempt=$((attempt + 1))
+    for ((attempt = 1; attempt <= attempts; attempt++)); do
+        "$@" && return 0
+        msg_debug "Attempt ${attempt}/${attempts} failed: $*"
+        ((attempt < attempts)) && sleep "$delay"
     done
-
-    echo "Command failed after $max_attempts attempts."
     return 1
 }
 
-# Funzione per forzare lo stop di una VM
-do_force_stop_vm() {
-    local vm_name="$1"
-    multipass stop --force "$vm_name"
+###############################################################################
+# Multipass helpers. Instances are always matched by exact name.
+###############################################################################
+
+vm_exists() {
+    multipass info "$1" > /dev/null 2>&1
 }
 
-function get_num_instances() {
-  local count
-  count=$(multipass list | grep "${VM_NODE_PREFIX}" | wc -l || echo "0")
-  if [[ "$count" -eq 0 ]]; then
-    echo "${instances:-0}" # Restituisce il valore pre-esistente di $instances o 0
-  else
-    echo "$count" # Restituisce il conteggio di wc -l
-  fi
+# Print the state of an instance (Running, Stopped, ...) or nothing if missing.
+vm_state() {
+    multipass list --format csv 2> /dev/null | awk -F, -v name="$1" '$1 == name { print $2 }'
 }
 
-# Funzione per ottenere l'IP della vm
+vm_is_running() {
+    [[ "$(vm_state "$1")" == "Running" ]]
+}
+
+# Print the primary IPv4 address of an instance.
 get_vm_ip() {
-    local vm_name="$1"
-    multipass info "$vm_name" | grep IPv4 | awk '{print $2}'
+    multipass list --format csv 2> /dev/null | awk -F, -v name="$1" '$1 == name { print $3 }'
 }
 
-function print_service_table() {
-    local IP
-    local main_state
-    local services
-    local service_info
-    local service_name
-    local namespace
-    local nodeport
+# Print the worker node instances (<prefix><number>), ordered by number.
+list_worker_nodes() {
+    multipass list --format csv 2> /dev/null |
+        awk -F, -v prefix="$VM_NODE_PREFIX" '
+            index($1, prefix) == 1 {
+                suffix = substr($1, length(prefix) + 1)
+                if (suffix ~ /^[0-9]+$/) print suffix, $1
+            }' |
+        sort -n | awk '{ print $2 }'
+}
 
-    IP=$(get_vm_ip "$VM_MAIN_NAME")
+count_worker_nodes() {
+    list_worker_nodes | wc -l
+}
 
-    echo
-    echo
-    printf "${BLUE}------------------------------------------------------------------------------------${NC}\n"
-    printf "${BLUE}%-20s | %-15s | %-10s | %-30s${NC}\n" "Service Name" "Namespace" "NodePort" "URL"
-    printf "${BLUE}------------------------------------------------------------------------------------${NC}\n"
+# Print the instances that form the cluster: DNS server, main node, workers.
+list_cluster_vms() {
+    local vm
+    for vm in "$DNS_VM_NAME" "$VM_MAIN_NAME"; do
+        vm_exists "$vm" && echo "$vm"
+    done
+    list_worker_nodes
+}
 
-    main_state=$(multipass info k8s-main | grep "State:" | awk '{print $2}')
+# Print every instance this project may have created.
+list_project_vms() {
+    local vm
+    list_cluster_vms
+    for vm in "$LOAD_BALANCE_HOSTNAME" "$RANCHER_HOSTNAME" "$CLIENT_HOSTNAME"; do
+        vm_exists "$vm" && echo "$vm"
+    done
+    return 0
+}
 
-    if [[ "$main_state" == "Running" ]]; then
+# Run kubectl on the main node.
+kubectl_main() {
+    msg_debug "kubectl $*"
+    multipass exec "$VM_MAIN_NAME" -- kubectl "$@"
+}
 
-        # Recupera tutti i servizi e le loro informazioni in un'unica chiamata, escludendo i namespace di sistema
-        services=$(multipass exec "${VM_MAIN_NAME}" -- kubectl get services --all-namespaces -o json --field-selector metadata.namespace!=kube-system,metadata.namespace!=kube-public,metadata.namespace!=kube-node-lease,metadata.namespace!=default)
+###############################################################################
+# Reports
+###############################################################################
 
-        # Estrai le informazioni usando jq
-        service_info=$(echo "$services" | jq -r '.items[] | [.metadata.name, .metadata.namespace, .spec.ports[0].nodePort] | @tsv')
+print_multipass_vm() {
+    local line="-----------------------------------------------------------------------------------"
+    local vm state ip vms=()
 
-        # Stampa le righe della tabella
-        while IFS=$'\t' read -r service_name namespace nodeport; do
-            if [ -n "$nodeport" ]; then
-                printf "%-20s | %-15s | %-10s | ${BLUE}http://$IP:$nodeport${NC}\n" "$service_name" "$namespace" "$nodeport"
+    mapfile -t vms < <(list_project_vms)
+    printf '\n%s\n' "${BLUE}${line}${NC}"
+    printf "${BLUE}%-22s | %-15s | %s${NC}\n" "VM Name" "IP" "Multipass Shell"
+    printf '%s\n' "${BLUE}${line}${NC}"
+
+    for vm in "${vms[@]}"; do
+        state=$(vm_state "$vm")
+        if [[ "$state" == "Running" ]]; then
+            ip=$(get_vm_ip "$vm")
+            printf "${GREEN}%-22s${NC} | ${YELLOW}%-15s${NC} | multipass shell %s\n" "$vm" "$ip" "$vm"
+        else
+            printf "${RED}%-22s${NC} | ${YELLOW}%-15s${NC} | ${RED}%s${NC}\n" "$vm" "N/A" "${state:-Unknown}"
+        fi
+    done
+}
+
+print_cluster_info() {
+    local line="---------------------------------------------------------------"
+    local name status version
+
+    printf '\n%s\n' "${BLUE}${line}${NC}"
+    printf "${BLUE}%-22s | %-15s | %s${NC}\n" "Node Name" "Status" "Version"
+    printf '%s\n' "${BLUE}${line}${NC}"
+
+    if vm_is_running "$VM_MAIN_NAME"; then
+        while read -r name status _ _ version _; do
+            [[ -n "$name" ]] || continue
+            if [[ "$status" == "Ready" ]]; then
+                printf "${GREEN}%-22s${NC} | ${GREEN}%-15s${NC} | %s\n" "$name" "$status" "$version"
             else
-                printf "%-20s | %-15s | %-10s | ${BLUE}Service not deployed${NC}\n" "$service_name" "$namespace" "-"
+                printf "${RED}%-22s${NC} | ${RED}%-15s${NC} | %s\n" "$name" "$status" "$version"
             fi
-        done <<< "$service_info"
-
+        done < <(kubectl_main get nodes --no-headers 2> /dev/null || true)
     else
-        printf "${YELLOW}k8s-main is not running. Kubernetes info not available.${NC}\n"
+        printf '%s\n' "${YELLOW}${VM_MAIN_NAME} is not running. Kubernetes info not available.${NC}"
     fi
 
-    printf "${BLUE}------------------------------------------------------------------------------------${NC}\n"
-    echo
+    printf '%s\n' "${BLUE}${line}${NC}"
 }
 
-function print_multipass_vm() {
-    # Intestazione della tabella Multipass
-    echo
-    echo
-    printf "${BLUE}-----------------------------------------------------------------------------------${NC}\n"
-    printf "${BLUE}%-20s | %-15s | %-30s${NC}\n" "VM Name" "IP" "Multipass Shell"
-    printf "${BLUE}-----------------------------------------------------------------------------------${NC}\n"
+print_service_table() {
+    local line="------------------------------------------------------------------------------------"
+    local ip name namespace nodeport
 
-    # Estrai le informazioni e formatta la tabella Multipass
-    multipass list | awk '/k8s-/ {
-        name = $1
-        state = $2
-        ip = $3
-        if (state == "Running") {
-            printf "'${GREEN}'%-20s'${NC}' | '${YELLOW}'%-15s'${NC}' | multipass shell %s\n", name, ip, name
-        } else {
-            printf "'${RED}'%-20s'${NC}' | '${YELLOW}'%-15s'${NC}' | '${RED}'Stopped'${NC}'\n", name, "N/A"
-        }
-    }'
-}
+    printf '\n%s\n' "${BLUE}${line}${NC}"
+    printf "${BLUE}%-20s | %-15s | %-10s | %s${NC}\n" "Service Name" "Namespace" "NodePort" "URL"
+    printf '%s\n' "${BLUE}${line}${NC}"
 
-function print_cluster_info(){
-    local main_state
-
-    # Intestazione della tabella Kubernetes
-    echo
-    echo
-    printf "${BLUE}---------------------------------------------------------------${NC}\n"
-    printf "${BLUE}%-20s | %-15s | %-10s${NC}\n" "Node Name" "Status" "Version"
-    printf "${BLUE}---------------------------------------------------------------${NC}\n"
-
-    # Verifica lo stato di k8s-main
-    main_state=$(multipass info k8s-main | grep "State:" | awk '{print $2}')
-
-    # Estrai le informazioni e formatta la tabella Kubernetes solo se k8s-main è in esecuzione
-    if [[ "$main_state" == "Running" ]]; then
-        multipass exec k8s-main -- kubectl get nodes | awk 'NR>1 {
-            name = $1
-            status = $2
-            roles = $3
-            version = $5
-            if (status == "Ready") {
-                printf "'${GREEN}'%-20s'${NC}' | '${GREEN}'%-15s'${NC}' | %-10s\n", name, status, version
-            } else {
-                printf "'${RED}'%-20s'${NC}' | '${RED}'%-15s'${NC}' | %-10s\n", name, status, version
-            }
-        }'
+    if vm_is_running "$VM_MAIN_NAME"; then
+        ip=$(get_vm_ip "$VM_MAIN_NAME")
+        while read -r name namespace nodeport; do
+            [[ -n "$name" ]] || continue
+            case "$namespace" in
+                default | kube-system | kube-public | kube-node-lease) continue ;;
+            esac
+            [[ "$nodeport" =~ ^[0-9]+$ ]] || continue
+            printf "%-20s | %-15s | %-10s | ${BLUE}http://%s:%s${NC}\n" "$name" "$namespace" "$nodeport" "$ip" "$nodeport"
+        done < <(kubectl_main get services --all-namespaces --no-headers \
+            -o 'custom-columns=NAME:.metadata.name,NAMESPACE:.metadata.namespace,NODEPORT:.spec.ports[0].nodePort' \
+            2> /dev/null || true)
     else
-        printf "${YELLOW}k8s-main is not running. Kubernetes info not available.${NC}\n"
+        printf '%s\n' "${YELLOW}${VM_MAIN_NAME} is not running. Kubernetes info not available.${NC}"
     fi
 
-    printf "${BLUE}---------------------------------------------------------------${NC}\n"
-    echo
-
+    printf '%s\n\n' "${BLUE}${line}${NC}"
 }
 
-function show_cluster_info() {
-    # Colori
-    local RED='\033[0;31m'
-    local GREEN='\033[0;32m'
-    local YELLOW='\033[1;33m'
-    local BLUE='\033[0;34m'
-    local NC='\033[0m' # No Color
-
+show_cluster_info() {
     print_multipass_vm
-
     print_cluster_info
-
     print_service_table
-}
-
-# Debug mode: set DEBUG=1 to enable verbose logging
-DEBUG="${DEBUG:-0}"
-
-# Debug logging function
-msg_debug() {
-    if [[ "$DEBUG" == "1" ]]; then
-        local CYAN=$'\033[0;36m'
-        printf "%s\n" "${CYAN}[DEBUG] ${*}${NC}" >&2
-    fi
-}
-
-# Safe multipass wrapper with logging and error handling
-# Usage: safe_multipass <subcommand> [args...]
-safe_multipass() {
-    local subcommand="$1"
-    shift
-    local exit_code=0
-
-    msg_debug "multipass $subcommand $*"
-
-    if ! multipass "$subcommand" "$@"; then
-        exit_code=$?
-        msg_debug "multipass $subcommand failed with exit code $exit_code"
-        return $exit_code
-    fi
-
-    return 0
-}
-
-# Kubectl exec wrapper via multipass
-# Usage: kubectl_exec <vm_name> <kubectl_args...>
-kubectl_exec() {
-    local vm_name="$1"
-    shift
-    local exit_code=0
-
-    msg_debug "kubectl on $vm_name: $*"
-
-    if ! multipass exec "$vm_name" -- kubectl "$@"; then
-        exit_code=$?
-        msg_debug "kubectl failed with exit code $exit_code"
-        return $exit_code
-    fi
-
-    return 0
 }

@@ -23,9 +23,14 @@ remove_node_dialog() {
         return 0
     }
 
-    volumes=$(list_node_volumes "$selected" || true)
+    local force=()
+    if ! volumes=$(list_node_volumes "$selected"); then
+        msg_error "Could not list the volumes on ${selected}: not removing it."
+        return 1
+    fi
     question="Remove node ${selected}?"
     if [[ -n "$volumes" ]]; then
+        force=(--force)
         question+="\n\nWARNING: it holds the data of:\n${volumes}\n\nThose volumes will be lost and their pods will stay Pending."
     fi
     if ! whiptail --yesno "$question" 18 70; then
@@ -33,7 +38,7 @@ remove_node_dialog() {
         return 0
     fi
 
-    report "Node ${selected} removed." "Failed to remove node ${selected}." remove_node "$selected" --force
+    report "Node ${selected} removed." "Failed to remove node ${selected}." remove_node "$selected" "${force[@]}"
 }
 
 cluster_management() {

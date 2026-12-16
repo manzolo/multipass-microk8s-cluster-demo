@@ -7,7 +7,7 @@
 LB_HOSTNAMES=(demo-go demo-php static-site phpmyadmin mongodb pgadmin kibana redis rabbitmq jenkins)
 
 launch_nginx_vm() {
-    create_vm "$LOAD_BALANCE_HOSTNAME" "1Gb" "5Gb" "1"
+    create_vm "$LOAD_BALANCE_HOSTNAME" "1Gb" "5Gb" "1" || return 1
     add_machine_to_dns "$LOAD_BALANCE_HOSTNAME"
 }
 
@@ -63,7 +63,7 @@ add_nginx_dns_entries() {
 
     vm_ip=$(get_vm_ip "$LOAD_BALANCE_HOSTNAME")
     for name in "${LB_HOSTNAMES[@]}"; do
-        add_machine_to_dns "$name" "$vm_ip"
+        add_machine_to_dns "$name" "$vm_ip" || return 1
     done
     restart_dns_service
 }

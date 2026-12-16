@@ -4,24 +4,38 @@
 
 create_cluster() {
     local stacks_ok=true
+    local vm workers
 
     check_prerequisites
     validate_config
 
-    if vm_exists "$DNS_VM_NAME" || vm_exists "$VM_MAIN_NAME"; then
-        msg_fatal "A cluster already exists. Destroy it first: ./destroy_kube_vms.sh"
+    # Nothing is ever overwritten: every name the cluster needs must be free.
+    for vm in "$DNS_VM_NAME" "$VM_MAIN_NAME" "$NODE_TEMPLATE"; do
+        if vm_exists "$vm"; then
+            msg_error "The instance ${vm} already exists."
+            msg_fatal "Destroy the previous cluster (./destroy_kube_vms.sh) or change the name in .env.local."
+        fi
+    done
+    if (($(count_worker_nodes) > 0)); then
+        msg_fatal "Worker instances (${VM_NODE_PREFIX}N) already exist. Destroy them first: ./destroy_kube_vms.sh"
     fi
 
     msg_info "=== Creating the DNS server ==="
-    create_dns_server
+    create_dns_server || return 1
 
     msg_info "=== Creating the main node ==="
-    main_vm_setup
-    k8s_vm_save_template
+    main_vm_setup || return 1
+    k8s_vm_save_template || return 1
 
     msg_info "=== Adding ${INSTANCES} worker node(s) ==="
-    add_node "$INSTANCES"
-    restart_microk8s_nodes
+    add_node "$INSTANCES" || return 1
+    restart_microk8s_nodes || return 1
+
+    workers=$(count_worker_nodes)
+    if [[ "$workers" -ne "$INSTANCES" ]]; then
+        msg_error "Expected ${INSTANCES} worker node(s), found ${workers}."
+        return 1
+    fi
 
     msg_info "=== Enabling metrics-server (kubectl top) ==="
     multipass exec "$VM_MAIN_NAME" -- sudo microk8s enable metrics-server > /dev/null ||
@@ -98,11 +112,12 @@ tcp_port_open() {
 list_misplaced_pods() {
     # shellcheck disable=SC2016  # expanded on the node, not here
     multipass exec "$VM_MAIN_NAME" -- bash -c '
+        set -o pipefail
         {
             kubectl get blockaffinities.crd.projectcalico.org --no-headers \
-                -o "custom-columns=KIND:.kind,NODE:.spec.node,CIDR:.spec.cidr"
+                -o "custom-columns=KIND:.kind,NODE:.spec.node,CIDR:.spec.cidr" || exit 1
             kubectl get pods --all-namespaces --no-headers --field-selector=status.phase=Running \
-                -o "custom-columns=KIND:.kind,NODE:.spec.nodeName,IP:.status.podIP,HOSTNET:.spec.hostNetwork,NAME:.metadata.name"
+                -o "custom-columns=KIND:.kind,NODE:.spec.nodeName,IP:.status.podIP,HOSTNET:.spec.hostNetwork,NAME:.metadata.name" || exit 1
         } | awk "
             function ip2int(ip,  o) { split(ip, o, \".\"); return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4] }
             \$1 == \"BlockAffinity\" {
@@ -122,7 +137,7 @@ list_misplaced_pods() {
 # Returns 0 only if every check passed.
 verify_cluster() {
     local failures=0
-    local vm ip resolved expected ready stack port ports main_ip misplaced unavailable
+    local vm ip resolved expected ready nodes stack port ports main_ip misplaced unavailable
 
     echo
     msg_info "=== Verifying the cluster ==="
@@ -145,7 +160,10 @@ verify_cluster() {
 
     echo "Kubernetes nodes:"
     expected=$(($(count_worker_nodes) + 1))
-    ready=$(kubectl_main get nodes --no-headers 2> /dev/null | awk '$2 == "Ready"' | wc -l || true)
+    ready=0
+    if nodes=$(kubectl_main get nodes --no-headers 2> /dev/null); then
+        ready=$(awk '$2 == "Ready"' <<< "$nodes" | wc -l)
+    fi
     if [[ "$ready" -eq "$expected" ]]; then
         _check_pass "${ready}/${expected} nodes Ready"
     else
@@ -154,15 +172,19 @@ verify_cluster() {
     fi
 
     echo "Pod network:"
-    misplaced=$(list_misplaced_pods || true)
-    if [[ -z "$misplaced" ]]; then
+    if ! misplaced=$(list_misplaced_pods); then
+        _check_fail "could not read the pod addresses"
+        failures=$((failures + 1))
+    elif [[ -z "$misplaced" ]]; then
         _check_pass "every pod address belongs to the block of its node"
     else
         _check_fail "pods with an address of another node: ${misplaced//$'\n'/, }"
         failures=$((failures + 1))
     fi
-    unavailable=$(kubectl_main get apiservices --no-headers 2> /dev/null | awk '$3 != "True" { print $1 }' || true)
-    if [[ -z "$unavailable" ]]; then
+    if ! unavailable=$(kubectl_main get apiservices --no-headers 2> /dev/null); then
+        _check_fail "could not read the Kubernetes API services"
+        failures=$((failures + 1))
+    elif unavailable=$(awk '$3 != "True" { print $1 }' <<< "$unavailable") && [[ -z "$unavailable" ]]; then
         _check_pass "all Kubernetes API services available"
     else
         _check_fail "API services not available: ${unavailable//$'\n'/, }"
@@ -191,8 +213,12 @@ verify_cluster() {
             continue
         fi
 
-        ports=$(kubectl_main get services -n "$stack" \
-            -o 'jsonpath={range .items[*].spec.ports[*]}{.nodePort}{"\n"}{end}' 2> /dev/null || true)
+        if ! ports=$(kubectl_main get services -n "$stack" \
+            -o 'jsonpath={range .items[*].spec.ports[*]}{.nodePort}{"\n"}{end}' 2> /dev/null); then
+            _check_fail "${stack}: could not read the services"
+            failures=$((failures + 1))
+            continue
+        fi
         for port in $ports; do
             if tcp_port_open "$main_ip" "$port"; then
                 _check_pass "${stack}: ${main_ip}:${port} answers"

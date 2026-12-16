@@ -30,24 +30,73 @@ type: Opaque
 stringData:
   redis-password: password
 ---
-apiVersion: apps/v1
-kind: Deployment
+# The test script, mounted in the Job: it is the same file as
+# test-script/run-tests.sh, so the Job does not depend on the script baked
+# into the image.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-tester-script
+  namespace: cluster-tester
+data:
+  run-tests.sh: |
+    #!/bin/bash
+    #
+    # Connection tests run inside the cluster by the cluster-tester Job.
+    # Exit status: number of failed tests (0 = all passed).
+
+    failures=0
+
+    run_test() {
+        local name="$1"
+        shift
+        echo "Testing ${name}..."
+        if "$@"; then
+            echo "${name}: connection successful"
+        else
+            echo "${name}: connection FAILED"
+            failures=$((failures + 1))
+        fi
+    }
+
+    # redis-cli exits 0 even when the server answers with an error: check the reply.
+    # shellcheck disable=SC2329  # called through run_test
+    redis_ping() {
+        [[ "$(redis-cli -h redis.redis.svc.cluster.local -a "$REDIS_PASSWORD" --no-auth-warning PING 2>&1)" == "PONG" ]]
+    }
+
+    run_test MariaDB mariadb -h mariadb.mariadb.svc.cluster.local -u root -p"$MYSQL_ROOT_PASSWORD" -e "SHOW DATABASES;"
+    run_test PostgreSQL env PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres.postgres.svc.cluster.local -U postgres -c '\l'
+    run_test Redis redis_ping
+
+    echo "Failed tests: ${failures}"
+    exit "$failures"
+---
+# A Job: the image runs its connection tests once and exits.
+# Deploy it after the mariadb, postgres and redis stacks.
+apiVersion: batch/v1
+kind: Job
 metadata:
   name: cluster-tester
   namespace: cluster-tester
+  labels:
+    # apply_stack deletes and re-creates the Jobs with this label.
+    demo-stack-job: rerun
 spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: cluster-tester
+  backoffLimit: 2
   template:
     metadata:
       labels:
         app: cluster-tester
     spec:
+      restartPolicy: Never
       containers:
       - name: cluster-tester
         image: manzolo/microk8s-cluster-tester:latest
+        command: ["bash", "/tests/run-tests.sh"]
+        volumeMounts:
+        - name: tests
+          mountPath: /tests
         env:
         - name: MYSQL_ROOT_PASSWORD
           valueFrom:
@@ -71,3 +120,7 @@ spec:
           limits:
             memory: "128Mi"
             cpu: "500m"
+      volumes:
+      - name: tests
+        configMap:
+          name: cluster-tester-script

@@ -165,11 +165,15 @@ add_node() {
 }
 
 # Print the volume claims whose data lives on a node (hostpath volumes are
-# tied to the node where they were created).
+# tied to the node where they were created). Fails if the cluster cannot be
+# asked: an unknown answer must never be read as "no volumes".
 list_node_volumes() {
-    kubectl_main get persistentvolumes --no-headers \
+    local volumes
+
+    volumes=$(kubectl_main get persistentvolumes --no-headers \
         -o 'custom-columns=NODE:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0],NAMESPACE:.spec.claimRef.namespace,CLAIM:.spec.claimRef.name' \
-        2> /dev/null | awk -v node="$1" '$1 == node { print $2 "/" $3 }'
+        2> /dev/null) || return 1
+    awk -v node="$1" '$1 == node { print $2 "/" $3 }' <<< "$volumes"
 }
 
 # Usage: remove_node <worker> [--force]
@@ -189,7 +193,10 @@ remove_node() {
         return 1
     fi
 
-    volumes=$(list_node_volumes "$vm_name" || true)
+    if ! volumes=$(list_node_volumes "$vm_name"); then
+        msg_error "Could not list the volumes on ${vm_name}: not removing it."
+        return 1
+    fi
     if [[ -n "$volumes" && "$force" != "--force" ]]; then
         msg_error "${vm_name} holds the data of: ${volumes//$'\n'/, }"
         msg_error "Removing it destroys those volumes. Repeat with --force to proceed."

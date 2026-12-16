@@ -7,7 +7,7 @@ This README provides instructions on how to install Redis with Redis Commander o
 1.  **Apply the Redis and Redis Commander manifest:**
 
     ```bash
-    kubectl apply -f microk8s_demo_config/redis.yaml
+    DNS_SUFFIX=loc envsubst '${DNS_SUFFIX}' < microk8s_demo_config/redis.yaml | kubectl apply -f -
     ```
 
     This command will create the necessary Kubernetes resources, including:

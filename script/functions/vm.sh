@@ -93,15 +93,15 @@ REMOTE
 k8s_vm_setup() {
     local vm_name="$1"
 
-    multipass transfer script/remote/install_microk8s.sh "${vm_name}:/home/ubuntu/install_microk8s.sh"
-    multipass exec "$vm_name" -- bash /home/ubuntu/install_microk8s.sh "$MICROK8S_VERSION"
-    multipass exec "$vm_name" -- rm -f /home/ubuntu/install_microk8s.sh
+    multipass transfer script/remote/install_microk8s.sh "${vm_name}:/home/ubuntu/install_microk8s.sh" || return 1
+    multipass exec "$vm_name" -- bash /home/ubuntu/install_microk8s.sh "$MICROK8S_VERSION" < /dev/null || return 1
+    multipass exec "$vm_name" -- rm -f /home/ubuntu/install_microk8s.sh < /dev/null
 }
 
 main_vm_setup() {
-    create_vm "$VM_MAIN_NAME" "$MAIN_RAM" "$MAIN_HDD_GB" "$MAIN_CPU"
-    add_machine_to_dns "$VM_MAIN_NAME"
-    restart_dns_service
+    create_vm "$VM_MAIN_NAME" "$MAIN_RAM" "$MAIN_HDD_GB" "$MAIN_CPU" || return 1
+    add_machine_to_dns "$VM_MAIN_NAME" || return 1
+    restart_dns_service || return 1
 
     msg_info "=== Installing MicroK8s ${MICROK8S_VERSION} on ${VM_MAIN_NAME} ==="
     k8s_vm_setup "$VM_MAIN_NAME"
@@ -110,10 +110,9 @@ main_vm_setup() {
 # Clone the freshly installed main node into the template used for the workers.
 k8s_vm_save_template() {
     msg_info "=== Saving ${VM_MAIN_NAME} as worker template (${NODE_TEMPLATE}) ==="
-    multipass stop "$VM_MAIN_NAME"
-    remove_vm "$NODE_TEMPLATE"
-    clone_vm "$NODE_TEMPLATE" "$VM_MAIN_NAME"
-    multipass start "$VM_MAIN_NAME"
+    multipass stop "$VM_MAIN_NAME" || return 1
+    clone_vm "$NODE_TEMPLATE" "$VM_MAIN_NAME" || return 1
+    multipass start "$VM_MAIN_NAME" || return 1
     wait_for_microk8s_ready "$VM_MAIN_NAME"
 }
 

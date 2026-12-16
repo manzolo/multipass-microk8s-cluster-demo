@@ -84,5 +84,12 @@ validate_config() {
     [[ "$MAIN_CPU" =~ ^[1-9][0-9]*$ ]] || msg_fatal "MAIN_CPU must be a positive number, got: ${MAIN_CPU}"
     [[ "$READY_TIMEOUT" =~ ^[0-9]+$ ]] || msg_fatal "READY_TIMEOUT must be a number of seconds, got: ${READY_TIMEOUT}"
     [[ "$ROLLOUT_TIMEOUT" =~ ^[0-9]+$ ]] || msg_fatal "ROLLOUT_TIMEOUT must be a number of seconds, got: ${ROLLOUT_TIMEOUT}"
+    local name value seen=" "
+    for name in DNS_VM_NAME VM_MAIN_NAME NODE_TEMPLATE LOAD_BALANCE_HOSTNAME RANCHER_HOSTNAME CLIENT_HOSTNAME VM_NODE_PREFIX; do
+        value="${!name}"
+        [[ "$value" =~ ^[A-Za-z][A-Za-z0-9-]*$ ]] || msg_fatal "${name} is not a valid instance name: ${value}"
+        [[ "$seen" != *" ${value} "* ]] || msg_fatal "${name}=${value} is already used by another instance name."
+        seen+="${value} "
+    done
     [[ "$DNS_SUFFIX" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || msg_fatal "DNS_SUFFIX is not a valid domain: ${DNS_SUFFIX}"
 }

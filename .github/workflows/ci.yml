@@ -27,19 +27,39 @@ jobs:
       - name: ShellCheck
         run: shellcheck -x *.sh new-release script/*.sh script/*/*.sh test-script/*.sh
 
-      - name: Manifests are valid YAML
+      - name: Manifests are valid YAML, without duplicate keys
         run: |
           python3 - <<'PY'
           import glob, sys, yaml
+
+          class StrictLoader(yaml.SafeLoader):
+              pass
+
+          def no_duplicates(loader, node, deep=False):
+              keys = set()
+              for key_node, _ in node.value:
+                  key = loader.construct_object(key_node, deep=deep)
+                  if key in keys:
+                      raise yaml.YAMLError(f"duplicate key {key!r} at line {key_node.start_mark.line + 1}")
+                  keys.add(key)
+              return loader.construct_mapping(node, deep)
+
+          StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, no_duplicates)
+
           failed = False
           for path in sorted(glob.glob("config/*.yaml")):
               try:
-                  documents = [d for d in yaml.safe_load_all(open(path)) if d]
+                  documents = [d for d in yaml.load_all(open(path), Loader=StrictLoader) if d]
               except yaml.YAMLError as error:
                   print(f"FAIL {path}: {error}")
                   failed = True
                   continue
               print(f"ok   {path}: {len(documents)} documents")
+
+          tester = [d for d in yaml.safe_load_all(open("config/cluster-tester.yaml")) if d and d["kind"] == "ConfigMap"]
+          if tester[0]["data"]["run-tests.sh"] != open("test-script/run-tests.sh").read():
+              print("FAIL config/cluster-tester.yaml: the ConfigMap differs from test-script/run-tests.sh")
+              failed = True
           sys.exit(1 if failed else 0)
           PY
 

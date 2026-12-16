@@ -157,8 +157,8 @@ REMOTE
 }
 
 create_dns_server() {
-    create_vm "$DNS_VM_NAME" "1Gb" "5Gb" "1"
-    install_dnsmasq
+    create_vm "$DNS_VM_NAME" "1Gb" "5Gb" "1" || return 1
+    install_dnsmasq || return 1
     generate_dns_server_motd
     msg_info "DNS VM ${DNS_VM_NAME} is ready."
 }

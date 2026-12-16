@@ -31,3 +31,5 @@ source "${PROJECT_ROOT}/script/functions/nginx.sh"
 source "${PROJECT_ROOT}/script/functions/rancher.sh"
 # shellcheck source=script/functions/motd.sh
 source "${PROJECT_ROOT}/script/functions/motd.sh"
+
+validate_config

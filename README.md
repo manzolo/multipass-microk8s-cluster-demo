@@ -55,7 +55,7 @@ The scripts can be run from any directory.
 | `./destroy_kube_vms.sh` | Delete the cluster VMs. `--yes` skips the confirmation, `--all` also removes load balancer and Rancher |
 | `script/lab/deploy_pods.sh` | Lab: scale `demo-go` in steps and watch the pods spread across the nodes |
 
-Every command accepts `--help`. Set `DEBUG=1` for verbose output.
+`create_kube_vms.sh`, `destroy_kube_vms.sh` and `verify_cluster.sh` accept `--help`. Set `DEBUG=1` for verbose output.
 
 ## Architecture
 
@@ -155,7 +155,7 @@ name and exposed on a fixed NodePort of every node (`http://<node-ip>:<port>`).
 | `nextcloud` | `DEPLOY_NEXTCLOUD` | 31050 | Nextcloud |
 | `minio` | `DEPLOY_MINIO` | 31070 | MinIO |
 | `node-red` | `DEPLOY_NODE_RED` | 31111 | Node-RED |
-| `cluster-tester` | `DEPLOY_CLUSTER_TESTER` | none | Pod that tests MariaDB, PostgreSQL and Redis from inside the cluster |
+| `cluster-tester` | `DEPLOY_CLUSTER_TESTER` | none | Job that tests MariaDB, PostgreSQL and Redis from inside the cluster (enable it after those three) |
 
 Stacks can be switched on and off on a running cluster from
 **Stack Management → Enable / Disable Stacks** in the menu.

@@ -55,6 +55,9 @@ kubectl_stack() {
 }
 
 apply_stack() {
+    # Jobs are immutable: the Jobs declared in the manifest (and only those)
+    # are deleted, so that they run again from scratch.
+    kubectl_stack delete "$1" --selector=demo-stack-job=rerun --ignore-not-found > /dev/null 2>&1 || true
     kubectl_stack apply "$1"
 }
 
@@ -62,7 +65,8 @@ delete_stack() {
     kubectl_stack delete "$1" --ignore-not-found
 }
 
-# Wait until every Deployment and StatefulSet of a stack is rolled out.
+# Wait until every Deployment and StatefulSet of a stack is rolled out and
+# every Job of the manifest (label demo-stack-job=rerun) is complete.
 # Usage: wait_stack_ready <stack> [timeout_seconds]
 wait_stack_ready() {
     local stack="$1"
@@ -73,9 +77,13 @@ wait_stack_ready() {
         namespace="$1"
         timeout="$2"
         workloads=$(kubectl get deployments,statefulsets -n "$namespace" -o name) || exit 1
-        [ -n "$workloads" ] || { echo "No workloads found in namespace $namespace" >&2; exit 1; }
+        jobs=$(kubectl get jobs -n "$namespace" -l demo-stack-job=rerun -o name) || exit 1
+        [ -n "$workloads$jobs" ] || { echo "No workloads found in namespace $namespace" >&2; exit 1; }
         for workload in $workloads; do
             kubectl rollout status "$workload" -n "$namespace" --timeout="${timeout}s" || exit 1
+        done
+        for job in $jobs; do
+            kubectl wait --for=condition=complete "$job" -n "$namespace" --timeout="${timeout}s" || exit 1
         done
     ' _ "$stack" "$timeout"
 }
@@ -103,7 +111,8 @@ deploy_enabled_stacks() {
     msg_info "=== Deploying application stacks ==="
     sync_stack_manifests
 
-    for stack in $(list_enabled_stacks); do
+    # cluster-tester checks the other stacks, so it goes last.
+    for stack in $(list_enabled_stacks | grep -vx cluster-tester) $(list_enabled_stacks | grep -x cluster-tester); do
         deploy_stack "$stack" || failed+=("$stack")
     done
 
@@ -115,12 +124,18 @@ deploy_enabled_stacks() {
 
 # Scale the demo applications so that pods spread across all nodes.
 scale_demo_stacks() {
-    local stack
+    local stack ready
 
     for stack in demo-go demo-php; do
         stack_is_enabled "$stack" || continue
         msg_warn "Scaling ${stack} to ${DEMO_REPLICAS} replicas..."
-        kubectl_main scale deployment "$stack" --replicas="$DEMO_REPLICAS" -n "$stack"
-        kubectl_main rollout status "deployment/${stack}" -n "$stack" --timeout="${ROLLOUT_TIMEOUT}s"
+        kubectl_main scale deployment "$stack" --replicas="$DEMO_REPLICAS" -n "$stack" || return 1
+        kubectl_main rollout status "deployment/${stack}" -n "$stack" --timeout="${ROLLOUT_TIMEOUT}s" || return 1
+        ready=$(kubectl_main get deployment "$stack" -n "$stack" -o 'jsonpath={.status.readyReplicas}') || return 1
+        # At least: after scaling down, pods being removed may still be counted.
+        if ((${ready:-0} < DEMO_REPLICAS)); then
+            msg_error "${stack} has ${ready:-0} ready replicas instead of ${DEMO_REPLICAS}."
+            return 1
+        fi
     done
 }

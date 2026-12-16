@@ -20,12 +20,12 @@ jobs:
 
       - name: Bash syntax
         run: |
-          for script in *.sh new-release script/*.sh script/*/*.sh test-script/*.sh; do
+          for script in *.sh new-release script/*.sh script/*/*.sh test-script/*.sh docs/video/*.sh; do
             bash -n "$script"
           done
 
       - name: ShellCheck
-        run: shellcheck -x *.sh new-release script/*.sh script/*/*.sh test-script/*.sh
+        run: shellcheck -x *.sh new-release script/*.sh script/*/*.sh test-script/*.sh docs/video/*.sh
 
       - name: Manifests are valid YAML, without duplicate keys
         run: |

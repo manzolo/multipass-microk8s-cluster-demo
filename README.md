@@ -14,6 +14,17 @@ uses demo credentials, and can be destroyed and rebuilt in minutes.
 
 Inspired by [Olawepo Olayemi](https://sejuba.medium.com/installing-kubernetes-microk8-cluster-on-multipass-vms-59978830692d).
 
+## Demo video
+
+<p align="center">
+<a href="https://github.com/manzolo/multipass-microk8s-cluster-demo/releases/download/videos-1/01-cluster-tour.en.mp4"><img src="docs/video/posters/01-cluster-tour.jpg" width="640" alt="A Kubernetes cluster on Multipass in five minutes"></a><br>
+<b>A Kubernetes cluster on Multipass in five minutes</b> (2 min): create, verify, use and destroy the cluster<br>
+<a href="https://github.com/manzolo/multipass-microk8s-cluster-demo/releases/download/videos-1/01-cluster-tour.en.mp4">English</a> · <a href="https://github.com/manzolo/multipass-microk8s-cluster-demo/releases/download/videos-1/01-cluster-tour.it.mp4">Italiano</a>
+</p>
+
+Recorded for real in a virtual machine from the scripts in [`docs/video/`](docs/video/README.md):
+the cluster's creation (about six minutes) is fast-forwarded.
+
 ## Features
 
 - Multi-node cluster: one main node plus any number of workers
